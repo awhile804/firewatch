@@ -5,6 +5,7 @@ import { useApiKeys } from "@/lib/api-keys";
 import { useBills, Bill } from "@/lib/bills";
 import {
   legiscanSearch,
+  legiscanFindBill,
   legiscanGetBill,
   analyzeBill,
   US_STATES,
@@ -41,6 +42,12 @@ export function BillSearch() {
   const [state, setState] = useState("ALL");
   const [results, setResults] = useState<LegiscanSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  
+  // Manual search fields
+  const [manualState, setManualState] = useState("");
+  const [manualBillType, setManualBillType] = useState("");
+  const [manualBillNumber, setManualBillNumber] = useState("");
+  const [manualLoading, setManualLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState<Record<number, boolean>>({});
   const [analyses, setAnalyses] = useState<
     Record<number, { relevanceScore: number; concerns: string[]; summary: string; flaggedProvisions: string[] }>
@@ -64,6 +71,36 @@ export function BillSearch() {
       toast.error(err instanceof Error ? err.message : "Search failed");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleManualSearch = async () => {
+    if (!hasLegiscan) {
+      toast.error("Please add your LegiScan API key in Settings first.");
+      return;
+    }
+    if (!manualState || !manualBillType || !manualBillNumber) {
+      toast.error("Please fill in all fields: State, Bill Type, and Bill Number.");
+      return;
+    }
+
+    setManualLoading(true);
+    try {
+      const billNumber = `${manualBillType.toUpperCase()}${manualBillNumber.trim()}`;
+      toast.info(`Searching for ${billNumber} in ${US_STATES[manualState] || manualState}...`);
+      const result = await legiscanFindBill(keys.legiscan, manualState, billNumber);
+      
+      if (!result) {
+        toast.error(`Could not find bill "${billNumber}" in ${US_STATES[manualState] || manualState} on LegiScan.`);
+        setResults([]);
+      } else {
+        setResults([result]);
+        toast.success(`Found ${result.bill_number}`);
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      setManualLoading(false);
     }
   };
 
@@ -180,42 +217,104 @@ export function BillSearch() {
       </div>
 
       {/* Search Controls */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-            <div className="flex-1 space-y-2">
-              <Label htmlFor="search-query">Search Query</Label>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2">
+              <Search className="h-5 w-5" />
+              <CardTitle className="text-base">Keyword Search</CardTitle>
+            </div>
+            <CardDescription>
+              Search for bills by keywords across all states or a specific state.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-col gap-3">
               <Input
-                id="search-query"
-                placeholder='e.g. "artificial intelligence", "AI regulation", "algorithm"'
+                placeholder='e.g. "artificial intelligence", "AI regulation"'
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               />
+              <div className="flex gap-2">
+                <Select value={state} onValueChange={setState}>
+                  <SelectTrigger className="flex-1">
+                    <SelectValue placeholder="All States" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All States</SelectItem>
+                    {Object.entries(US_STATES).map(([code, name]) => (
+                      <SelectItem key={code} value={code}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button onClick={handleSearch} disabled={loading}>
+                  {loading ? (
+                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  ) : (
+                    <Search className="h-4 w-4 mr-2" />
+                  )}
+                  Search
+                </Button>
+              </div>
             </div>
-            <div className="w-full sm:w-48 space-y-2">
-              <Label>State</Label>
-              <Select value={state} onValueChange={setState}>
-                <SelectTrigger>
-                  <SelectValue placeholder="All States" />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2">
+              <BookmarkPlus className="h-5 w-5" />
+              <CardTitle className="text-base">Search by Bill Number</CardTitle>
+            </div>
+            <CardDescription>
+              Find a specific bill by state, type, and number (e.g., VA SB 141).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex gap-2">
+              <Select value={manualState} onValueChange={setManualState}>
+                <SelectTrigger className="w-[100px]">
+                  <SelectValue placeholder="State" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">All States</SelectItem>
                   {Object.entries(US_STATES).map(([code, name]) => (
                     <SelectItem key={code} value={code}>
-                      {name} ({code})
+                      {code}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <Input
+                placeholder="Type (SB, HB, etc.)"
+                value={manualBillType}
+                onChange={(e) => setManualBillType(e.target.value)}
+                className="w-[120px]"
+              />
+              <Input
+                placeholder="Number"
+                value={manualBillNumber}
+                onChange={(e) => setManualBillNumber(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleManualSearch()}
+                className="w-[100px]"
+              />
+              <Button 
+                onClick={handleManualSearch} 
+                disabled={manualLoading || !manualState || !manualBillType || !manualBillNumber}
+              >
+                {manualLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                ) : (
+                  <Search className="h-4 w-4 mr-2" />
+                )}
+                Search
+              </Button>
             </div>
-            <Button onClick={handleSearch} disabled={loading || !query}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Search className="h-4 w-4 mr-2" />}
-              Search
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Results */}
       {results.length > 0 && (

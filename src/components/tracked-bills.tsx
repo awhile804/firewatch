@@ -6,6 +6,7 @@ import { useBills, Bill } from "@/lib/bills";
 import { parseBillInput, legiscanFindBill, legiscanGetBill, analyzeBill, statusLabel, US_STATES } from "@/lib/legiscan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -31,31 +32,25 @@ export function TrackedBills() {
   const [sortBy, setSortBy] = useState<SortField>("date");
   const [urlInput, setUrlInput] = useState("");
   const [addingByUrl, setAddingByUrl] = useState(false);
+  
+  // Manual search fields
+  const [manualState, setManualState] = useState("");
+  const [manualBillType, setManualBillType] = useState("");
+  const [manualBillNumber, setManualBillNumber] = useState("");
+  const [addingManual, setAddingManual] = useState(false);
 
-  const handleAddByUrl = async () => {
-    const input = urlInput.trim();
-    if (!input) return;
-
+  const trackBill = async (state: string, billNumber: string, originalInput: string) => {
     if (!hasLegiscan) {
       toast.error("LegiScan API key required. Go to Settings to add it.");
       return;
     }
 
-    const parsed = parseBillInput(input);
-    if (!parsed) {
-      toast.error(
-        "Could not parse that input. Try a URL (e.g. flsenate.gov, legiscan.com) or a bill reference like 'FL S0482'."
-      );
-      return;
-    }
-
-    setAddingByUrl(true);
     try {
-      toast.info(`Searching for ${parsed.billNumber} in ${US_STATES[parsed.state] || parsed.state}...`);
-      const result = await legiscanFindBill(keys.legiscan, parsed.state, parsed.billNumber);
+      toast.info(`Searching for ${billNumber} in ${US_STATES[state] || state}...`);
+      const result = await legiscanFindBill(keys.legiscan, state, billNumber);
 
       if (!result) {
-        toast.error(`Could not find bill "${parsed.billNumber}" in ${US_STATES[parsed.state] || parsed.state} on LegiScan.`);
+        toast.error(`Could not find bill "${billNumber}" in ${US_STATES[state] || state} on LegiScan.`);
         return;
       }
 
@@ -77,7 +72,7 @@ export function TrackedBills() {
         description: fullBill.description,
         status: statusLabel(fullBill.status),
         statusDate: result.last_action_date,
-        url: result.url || input,
+        url: result.url || originalInput,
         lastAction: fullBill.last_action || result.last_action,
         lastActionDate: fullBill.last_action_date || result.last_action_date,
         sponsors: fullBill.sponsors?.map((s) => s.name),
@@ -88,12 +83,50 @@ export function TrackedBills() {
       };
 
       addBill(bill);
-      setUrlInput("");
       toast.success(`Now tracking ${result.bill_number} (${US_STATES[result.state] || result.state})`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to add bill");
+    }
+  };
+
+  const handleAddByUrl = async () => {
+    const input = urlInput.trim();
+    if (!input) return;
+
+    const parsed = parseBillInput(input);
+    if (!parsed) {
+      toast.error(
+        "Could not parse that input. Try a URL (e.g. flsenate.gov, legiscan.com) or a bill reference like 'FL S0482'."
+      );
+      return;
+    }
+
+    setAddingByUrl(true);
+    try {
+      await trackBill(parsed.state, parsed.billNumber, input);
+      setUrlInput("");
     } finally {
       setAddingByUrl(false);
+    }
+  };
+
+  const handleAddManual = async () => {
+    if (!manualState || !manualBillType || !manualBillNumber) {
+      toast.error("Please fill in all fields: State, Bill Type, and Bill Number.");
+      return;
+    }
+
+    const billNumber = `${manualBillType.toUpperCase()}${manualBillNumber.trim()}`;
+    const reference = `${manualState} ${billNumber}`;
+
+    setAddingManual(true);
+    try {
+      await trackBill(manualState, billNumber, reference);
+      setManualState("");
+      setManualBillType("");
+      setManualBillNumber("");
+    } finally {
+      setAddingManual(false);
     }
   };
 
@@ -252,37 +285,91 @@ export function TrackedBills() {
         </div>
       </div>
 
-      {/* Track by URL */}
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center gap-2">
-            <Link2 className="h-5 w-5" />
-            <CardTitle className="text-base">Track a Bill by URL</CardTitle>
-          </div>
-          <CardDescription>
-            Paste a link from any state legislature site or congress.gov to start tracking a bill.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex gap-2">
-            <Input
-              placeholder="e.g. https://www.flsenate.gov/Session/Bill/2026/482"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAddByUrl()}
-              className="flex-1"
-            />
-            <Button onClick={handleAddByUrl} disabled={addingByUrl || !urlInput.trim()}>
-              {addingByUrl ? (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-              ) : (
-                <Plus className="h-4 w-4 mr-2" />
-              )}
-              Track
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      {/* Track by URL or Manual Entry */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2">
+              <Link2 className="h-5 w-5" />
+              <CardTitle className="text-base">Track by URL</CardTitle>
+            </div>
+            <CardDescription>
+              Paste a link from any state legislature site or congress.gov.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex gap-2">
+              <Input
+                placeholder="e.g. https://www.flsenate.gov/Session/Bill/2026/482"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleAddByUrl()}
+                className="flex-1"
+              />
+              <Button onClick={handleAddByUrl} disabled={addingByUrl || !urlInput.trim()}>
+                {addingByUrl ? (
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                ) : (
+                  <Plus className="h-4 w-4 mr-2" />
+                )}
+                Track
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2">
+              <Plus className="h-5 w-5" />
+              <CardTitle className="text-base">Track by Bill Number</CardTitle>
+            </div>
+            <CardDescription>
+              Enter state, bill type, and number (e.g., VA SB 141).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex gap-2">
+              <Select value={manualState} onValueChange={setManualState}>
+                <SelectTrigger className="w-[100px]">
+                  <SelectValue placeholder="State" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(US_STATES).map(([code, name]) => (
+                    <SelectItem key={code} value={code}>
+                      {code}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                placeholder="Type (SB, HB, etc.)"
+                value={manualBillType}
+                onChange={(e) => setManualBillType(e.target.value)}
+                className="w-[120px]"
+              />
+              <Input
+                placeholder="Number"
+                value={manualBillNumber}
+                onChange={(e) => setManualBillNumber(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleAddManual()}
+                className="w-[100px]"
+              />
+              <Button 
+                onClick={handleAddManual} 
+                disabled={addingManual || !manualState || !manualBillType || !manualBillNumber}
+              >
+                {addingManual ? (
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                ) : (
+                  <Plus className="h-4 w-4 mr-2" />
+                )}
+                Track
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
 
       {trackedBills.length === 0 ? (
         <Card>
