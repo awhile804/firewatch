@@ -63,15 +63,12 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
 
   const setKeys = useCallback(
     async (newKeys: ApiKeys) => {
+      if (!user) throw new Error("Not authenticated");
+
+      // Write to Firestore FIRST — only update local state on success
+      const docRef = doc(db, "users", user.uid, "settings", "apiKeys");
+      await setDoc(docRef, newKeys);
       setKeysState(newKeys);
-      if (user) {
-        try {
-          const docRef = doc(db, "users", user.uid, "settings", "apiKeys");
-          await setDoc(docRef, newKeys);
-        } catch (err) {
-          console.error("Failed to save API keys:", err);
-        }
-      }
     },
     [user]
   );

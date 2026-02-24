@@ -102,50 +102,44 @@ export function BillsProvider({ children }: { children: React.ReactNode }) {
 
   const addBill = useCallback(
     async (bill: Bill) => {
+      // Check for duplicates locally
+      if (bills.find((b) => b.id === bill.id)) return;
+
+      if (!user) throw new Error("Not authenticated");
+
+      // Write to Firestore FIRST — only update local state on success
+      const docRef = doc(db, "users", user.uid, "bills", bill.id);
+      await setDoc(docRef, toFirestore(bill));
       setBills((prev) => {
         if (prev.find((b) => b.id === bill.id)) return prev;
         return [...prev, bill];
       });
-      if (user) {
-        try {
-          const docRef = doc(db, "users", user.uid, "bills", bill.id);
-          await setDoc(docRef, toFirestore(bill));
-        } catch (err) {
-          console.error("Failed to add bill:", err);
-        }
-      }
     },
-    [user]
+    [user, bills]
   );
 
   const removeBill = useCallback(
     async (id: string) => {
+      if (!user) throw new Error("Not authenticated");
+
+      // Delete from Firestore FIRST
+      const docRef = doc(db, "users", user.uid, "bills", id);
+      await deleteDoc(docRef);
       setBills((prev) => prev.filter((b) => b.id !== id));
-      if (user) {
-        try {
-          const docRef = doc(db, "users", user.uid, "bills", id);
-          await deleteDoc(docRef);
-        } catch (err) {
-          console.error("Failed to remove bill:", err);
-        }
-      }
     },
     [user]
   );
 
   const updateBill = useCallback(
     async (id: string, updates: Partial<Bill>) => {
+      if (!user) throw new Error("Not authenticated");
+
+      // Write to Firestore FIRST
+      const docRef = doc(db, "users", user.uid, "bills", id);
+      await updateDoc(docRef, toFirestore(updates));
       setBills((prev) =>
         prev.map((b) => (b.id === id ? { ...b, ...updates } : b))
       );
-      if (user) {
-        try {
-          const docRef = doc(db, "users", user.uid, "bills", id);
-          await updateDoc(docRef, toFirestore(updates));
-        } catch (err) {
-          console.error("Failed to update bill:", err);
-        }
-      }
     },
     [user]
   );
