@@ -174,6 +174,20 @@ export async function analyzeBill(
   return data;
 }
 
+// Parse plain text bill references like "FL SB 482", "FL S0482", "CA AB 1234"
+export function parsePlainBillRef(text: string): { state: string; billNumber: string } | null {
+  const t = text.trim().toUpperCase();
+  // Match: STATE BILLTYPE NUMBER  e.g. "FL SB 482" or "FL S0482" or "CA AB1234"
+  const match = t.match(/^([A-Z]{2})\s+(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)$/i);
+  if (match) {
+    const state = match[1];
+    const prefix = match[2];
+    const num = match[3];
+    return { state, billNumber: `${prefix}${num}` };
+  }
+  return null;
+}
+
 // Parse a state legislature URL to extract state and bill number
 export function parseStateBillUrl(url: string): { state: string; billNumber: string } | null {
   try {
@@ -181,6 +195,15 @@ export function parseStateBillUrl(url: string): { state: string; billNumber: str
     const host = u.hostname.toLowerCase();
     const path = u.pathname;
     const parts = path.split("/").filter(Boolean);
+
+    // LegiScan: https://legiscan.com/FL/bill/S0482/2026
+    if (host.includes("legiscan.com")) {
+      // parts = ["FL", "bill", "S0482", "2026"]
+      const billIdx = parts.indexOf("bill");
+      if (billIdx >= 0 && parts[billIdx - 1] && parts[billIdx + 1]) {
+        return { state: parts[billIdx - 1].toUpperCase(), billNumber: parts[billIdx + 1] };
+      }
+    }
 
     // Florida: https://www.flsenate.gov/Session/Bill/2026/482
     // LegiScan uses S0482 (S + zero-padded to 4 digits) for senate, H0482 for house
