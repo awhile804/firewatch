@@ -4,9 +4,9 @@ import { useState, useEffect } from "react";
 import { useApiKeys } from "@/lib/api-keys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { KeyRound, Eye, EyeOff, CheckCircle2, XCircle } from "lucide-react";
+import { KeyRound, Eye, EyeOff, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 export function SettingsPanel() {
   const { keys, setKeys, hasLegiscan, hasOpenai } = useApiKeys();
@@ -15,16 +15,26 @@ export function SettingsPanel() {
   const [showLegiscan, setShowLegiscan] = useState(false);
   const [showOpenai, setShowOpenai] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setLegiscan(keys.legiscan);
     setOpenai(keys.openai);
   }, [keys]);
 
-  const handleSave = () => {
-    setKeys({ legiscan, openai });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await setKeys({ legiscan, openai });
+      setSaved(true);
+      toast.success("API keys saved to your account.");
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      console.error("Failed to save API keys:", err);
+      toast.error("Failed to save API keys. Check the console for details.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -32,7 +42,7 @@ export function SettingsPanel() {
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Settings</h2>
         <p className="text-muted-foreground">
-          Configure your API keys. Keys are stored locally in your browser and never sent to our servers.
+          Configure your API keys. Keys are securely stored in your account.
         </p>
       </div>
 
@@ -120,7 +130,8 @@ export function SettingsPanel() {
       </div>
 
       <div className="flex items-center gap-3">
-        <Button onClick={handleSave}>
+        <Button onClick={handleSave} disabled={saving}>
+          {saving && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
           Save API Keys
         </Button>
         {saved && (
