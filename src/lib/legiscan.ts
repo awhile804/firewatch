@@ -282,32 +282,63 @@ function guessStateFromHost(host: string): string | null {
   return null;
 }
 
+// Normalize bill number for comparison: strip spaces, uppercase
+function normalizeBillNum(bn: string): string {
+  return bn.replace(/\s+/g, "").toUpperCase();
+}
+
+// Check if a result matches the desired bill number (handles SB/S, HB/H variants)
+function billNumberMatches(resultNum: string, targetNum: string): boolean {
+  const r = normalizeBillNum(resultNum);
+  const t = normalizeBillNum(targetNum);
+  if (r === t) return true;
+  // SB482 should match S482, and vice versa
+  const variants = [
+    t,
+    t.replace(/^SB/, "S"), t.replace(/^S(?!B)/, "SB"),
+    t.replace(/^HB/, "H"), t.replace(/^H(?!B)/, "HB"),
+  ];
+  return variants.includes(r);
+}
+
 // Search LegiScan for a specific bill by state and bill number
 export async function legiscanFindBill(
   apiKey: string,
   state: string,
   billNumber: string
 ): Promise<LegiscanSearchResult | null> {
-  // Search using the bill number as the query, filtered by state
-  const results = await legiscanSearch(apiKey, billNumber, state);
+  // Extract the numeric portion for alternative searches
+  const numMatch = billNumber.match(/(\d+)/);
+  const num = numMatch ? numMatch[1] : billNumber;
 
-  // Try to find an exact match on bill number
-  const normalized = billNumber.replace(/\s+/g, "").toUpperCase();
-  const exact = results.find(
-    (r) => r.bill_number.replace(/\s+/g, "").toUpperCase() === normalized
-  );
-  if (exact) return exact;
+  // Try multiple search queries to maximize our chance of finding the bill
+  const queries = [billNumber];
+  // Also try with just the number, and with SB/S/HB/H prefixes
+  if (num !== billNumber) queries.push(num);
+  const prefixes = ["SB", "S", "HB", "H"];
+  for (const p of prefixes) {
+    const variant = `${p} ${num}`;
+    if (normalizeBillNum(variant) !== normalizeBillNum(billNumber)) {
+      queries.push(variant);
+    }
+  }
 
-  // If the bill number is just a number, try common prefixes (SB, HB)
-  if (/^\d+$/.test(billNumber.trim())) {
-    for (const prefix of ["SB", "HB", "S", "H"]) {
-      const tryNum = `${prefix}${billNumber.trim()}`;
-      const match = results.find(
-        (r) => r.bill_number.replace(/\s+/g, "").toUpperCase() === tryNum
+  for (const query of queries) {
+    const results = await legiscanSearch(apiKey, query, state);
+
+    // Try to find a match on bill number (including SB/S variants)
+    const exact = results.find((r) => billNumberMatches(r.bill_number, billNumber));
+    if (exact) return exact;
+
+    // Also check with prefix variants
+    for (const prefix of prefixes) {
+      const match = results.find((r) =>
+        billNumberMatches(r.bill_number, `${prefix}${num}`)
       );
       if (match) return match;
     }
   }
 
-  return results.length > 0 ? results[0] : null;
+  // Don't blindly return the first result — it's probably wrong
+  return null;
 }
