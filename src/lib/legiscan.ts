@@ -186,7 +186,13 @@ export function parseStateBillUrl(url: string): { state: string; billNumber: str
     if (host.includes("flsenate.gov") || host.includes("myfloridahouse.gov")) {
       const billIdx = parts.indexOf("Bill") !== -1 ? parts.indexOf("Bill") : parts.indexOf("bill");
       if (billIdx >= 0 && parts[billIdx + 2]) {
-        return { state: "FL", billNumber: parts[billIdx + 2] };
+        const num = parts[billIdx + 2];
+        // If it's just a number, prefix with SB for senate / HB for house
+        if (/^\d+$/.test(num)) {
+          const prefix = host.includes("flsenate.gov") ? "SB" : "HB";
+          return { state: "FL", billNumber: `${prefix} ${num}` };
+        }
+        return { state: "FL", billNumber: num };
       }
     }
 
@@ -284,12 +290,24 @@ export async function legiscanFindBill(
 ): Promise<LegiscanSearchResult | null> {
   // Search using the bill number as the query, filtered by state
   const results = await legiscanSearch(apiKey, billNumber, state);
-  if (results.length === 0) return null;
 
   // Try to find an exact match on bill number
   const normalized = billNumber.replace(/\s+/g, "").toUpperCase();
   const exact = results.find(
     (r) => r.bill_number.replace(/\s+/g, "").toUpperCase() === normalized
   );
-  return exact || results[0];
+  if (exact) return exact;
+
+  // If the bill number is just a number, try common prefixes (SB, HB)
+  if (/^\d+$/.test(billNumber.trim())) {
+    for (const prefix of ["SB", "HB", "S", "H"]) {
+      const tryNum = `${prefix}${billNumber.trim()}`;
+      const match = results.find(
+        (r) => r.bill_number.replace(/\s+/g, "").toUpperCase() === tryNum
+      );
+      if (match) return match;
+    }
+  }
+
+  return results.length > 0 ? results[0] : null;
 }
