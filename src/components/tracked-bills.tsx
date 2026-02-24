@@ -1,0 +1,436 @@
+"use client";
+
+import { useState } from "react";
+import { useApiKeys } from "@/lib/api-keys";
+import { useBills, Bill } from "@/lib/bills";
+import {
+  legiscanGetBill,
+  legiscanFindBill,
+  analyzeBill,
+  statusLabel,
+  parseStateBillUrl,
+  US_STATES,
+} from "@/lib/legiscan";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import {
+  Loader2,
+  RefreshCw,
+  Trash2,
+  ExternalLink,
+  Brain,
+  AlertTriangle,
+  ArrowUpDown,
+  Link2,
+  Plus,
+} from "lucide-react";
+import { toast } from "sonner";
+
+type SortField = "relevance" | "date" | "state";
+
+export function TrackedBills() {
+  const { keys, hasLegiscan, hasOpenai } = useApiKeys();
+  const { trackedBills, addBill, removeBill, updateBill, bills } = useBills();
+  const [refreshing, setRefreshing] = useState<Record<string, boolean>>({});
+  const [analyzing, setAnalyzing] = useState<Record<string, boolean>>({});
+  const [sortBy, setSortBy] = useState<SortField>("date");
+  const [urlInput, setUrlInput] = useState("");
+  const [addingByUrl, setAddingByUrl] = useState(false);
+
+  const handleAddByUrl = async () => {
+    const input = urlInput.trim();
+    if (!input) return;
+
+    if (!hasLegiscan) {
+      toast.error("LegiScan API key required. Go to Settings to add it.");
+      return;
+    }
+
+    // Try parsing as a URL first
+    const parsed = parseStateBillUrl(input);
+    if (!parsed) {
+      toast.error(
+        "Could not parse that URL. Supported: state legislature sites and congress.gov. You can also try pasting just a bill number like 'FL SB 482'."
+      );
+      return;
+    }
+
+    setAddingByUrl(true);
+    try {
+      toast.info(`Searching for ${parsed.billNumber} in ${US_STATES[parsed.state] || parsed.state}...`);
+      const result = await legiscanFindBill(keys.legiscan, parsed.state, parsed.billNumber);
+
+      if (!result) {
+        toast.error(`Could not find bill "${parsed.billNumber}" in ${US_STATES[parsed.state] || parsed.state} on LegiScan.`);
+        return;
+      }
+
+      // Check if already tracked
+      if (bills.some((b) => b.legiscanBillId === result.bill_id)) {
+        toast.info("This bill is already being tracked.");
+        return;
+      }
+
+      // Get full bill details
+      const fullBill = await legiscanGetBill(keys.legiscan, result.bill_id);
+
+      const bill: Bill = {
+        id: `legiscan-${result.bill_id}`,
+        legiscanBillId: result.bill_id,
+        state: result.state,
+        billNumber: result.bill_number,
+        title: fullBill.title || result.title,
+        description: fullBill.description,
+        status: statusLabel(fullBill.status),
+        statusDate: result.last_action_date,
+        url: result.url || input,
+        lastAction: fullBill.last_action || result.last_action,
+        lastActionDate: fullBill.last_action_date || result.last_action_date,
+        sponsors: fullBill.sponsors?.map((s) => s.name),
+        subjects: fullBill.subjects?.map((s) => s.subject_name),
+        tracked: true,
+        discoveredAt: new Date().toISOString(),
+        lastChecked: new Date().toISOString(),
+      };
+
+      addBill(bill);
+      setUrlInput("");
+      toast.success(`Now tracking ${result.bill_number} (${US_STATES[result.state] || result.state})`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to add bill");
+    } finally {
+      setAddingByUrl(false);
+    }
+  };
+
+  const handleRefresh = async (billId: string, legiscanBillId?: number): Promise<boolean> => {
+    if (!hasLegiscan || !legiscanBillId) {
+      toast.error("LegiScan API key required to refresh bill status.");
+      return false;
+    }
+
+    setRefreshing((prev) => ({ ...prev, [billId]: true }));
+    try {
+      const existing = trackedBills.find((b) => b.id === billId);
+      const bill = await legiscanGetBill(keys.legiscan, legiscanBillId);
+      const newStatus = statusLabel(bill.status);
+
+      // Detect changes
+      const statusChanged = !!(existing && existing.status !== newStatus);
+      const actionChanged = !!(existing && existing.lastAction !== bill.last_action);
+      const changed = statusChanged || actionChanged;
+
+      updateBill(billId, {
+        status: newStatus,
+        lastAction: bill.last_action,
+        lastActionDate: bill.last_action_date,
+        title: bill.title,
+        description: bill.description,
+        sponsors: bill.sponsors?.map((s) => s.name),
+        subjects: bill.subjects?.map((s) => s.subject_name),
+        lastChecked: new Date().toISOString(),
+      });
+
+      if (changed) {
+        toast.warning(
+          `UPDATE: ${bill.bill_number} has changed!${statusChanged ? ` Status: ${existing.status} → ${newStatus}.` : ""}${actionChanged ? ` New action: ${bill.last_action}` : ""}`,
+          { duration: 10000 }
+        );
+      } else {
+        toast.success(`${bill.bill_number} — no changes`);
+      }
+      return changed;
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Refresh failed");
+      return false;
+    } finally {
+      setRefreshing((prev) => ({ ...prev, [billId]: false }));
+    }
+  };
+
+  const handleAnalyze = async (billId: string) => {
+    if (!hasOpenai) {
+      toast.error("OpenAI API key required for analysis.");
+      return;
+    }
+
+    const bill = trackedBills.find((b) => b.id === billId);
+    if (!bill) return;
+
+    setAnalyzing((prev) => ({ ...prev, [billId]: true }));
+    try {
+      const analysis = await analyzeBill(
+        keys.openai,
+        bill.title,
+        bill.description,
+        undefined
+      );
+      updateBill(billId, {
+        relevanceScore: analysis.relevanceScore,
+        relevanceSummary: analysis.summary,
+        firstAmendmentConcerns: analysis.concerns,
+      });
+      toast.success(`Analysis complete: Relevance ${analysis.relevanceScore}/100`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Analysis failed");
+    } finally {
+      setAnalyzing((prev) => ({ ...prev, [billId]: false }));
+    }
+  };
+
+  const handleRefreshAll = async () => {
+    if (!hasLegiscan) {
+      toast.error("LegiScan API key required.");
+      return;
+    }
+
+    toast.info(`Refreshing ${trackedBills.length} bills...`);
+    let changedCount = 0;
+    for (const bill of trackedBills) {
+      if (bill.legiscanBillId) {
+        const changed = await handleRefresh(bill.id, bill.legiscanBillId);
+        if (changed) changedCount++;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+    if (changedCount > 0) {
+      toast.warning(`Refresh complete: ${changedCount} bill(s) have updates!`, { duration: 10000 });
+    } else {
+      toast.success("All bills refreshed — no changes detected.");
+    }
+  };
+
+  const sortedBills = [...trackedBills].sort((a, b) => {
+    if (sortBy === "relevance") {
+      return (b.relevanceScore ?? -1) - (a.relevanceScore ?? -1);
+    }
+    if (sortBy === "state") {
+      return a.state.localeCompare(b.state);
+    }
+    // date
+    return (
+      new Date(b.lastActionDate || b.discoveredAt).getTime() -
+      new Date(a.lastActionDate || a.discoveredAt).getTime()
+    );
+  });
+
+  const scoreColor = (score: number) => {
+    if (score >= 80) return "bg-red-100 text-red-800 border-red-200";
+    if (score >= 60) return "bg-orange-100 text-orange-800 border-orange-200";
+    if (score >= 40) return "bg-yellow-100 text-yellow-800 border-yellow-200";
+    return "bg-gray-100 text-gray-800 border-gray-200";
+  };
+
+  const statusColor = (status: string) => {
+    const s = status.toLowerCase();
+    if (s.includes("passed") || s.includes("enrolled")) return "bg-green-100 text-green-800";
+    if (s.includes("failed") || s.includes("vetoed")) return "bg-red-100 text-red-800";
+    if (s.includes("introduced")) return "bg-blue-100 text-blue-800";
+    return "bg-gray-100 text-gray-800";
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">Tracked Bills</h2>
+          <p className="text-muted-foreground">
+            {trackedBills.length} bill{trackedBills.length !== 1 ? "s" : ""} being monitored
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const fields: SortField[] = ["date", "relevance", "state"];
+              const idx = fields.indexOf(sortBy);
+              setSortBy(fields[(idx + 1) % fields.length]);
+            }}
+          >
+            <ArrowUpDown className="h-4 w-4 mr-1" />
+            Sort: {sortBy}
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleRefreshAll} disabled={!hasLegiscan}>
+            <RefreshCw className="h-4 w-4 mr-1" />
+            Refresh All
+          </Button>
+        </div>
+      </div>
+
+      {/* Track by URL */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-5 w-5" />
+            <CardTitle className="text-base">Track a Bill by URL</CardTitle>
+          </div>
+          <CardDescription>
+            Paste a link from any state legislature site or congress.gov to start tracking a bill.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex gap-2">
+            <Input
+              placeholder="e.g. https://www.flsenate.gov/Session/Bill/2026/482"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAddByUrl()}
+              className="flex-1"
+            />
+            <Button onClick={handleAddByUrl} disabled={addingByUrl || !urlInput.trim()}>
+              {addingByUrl ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+              ) : (
+                <Plus className="h-4 w-4 mr-2" />
+              )}
+              Track
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {trackedBills.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-muted-foreground">
+              No bills tracked yet. Paste a URL above or use the <strong>Discover</strong> tab to find bills.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3">
+          {sortedBills.map((bill) => {
+            const isRefreshing = refreshing[bill.id];
+            const isAnalyzing = analyzing[bill.id];
+
+            return (
+              <Card key={bill.id} className="overflow-hidden">
+                <CardContent className="pt-4 pb-4">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1 flex-wrap">
+                          <Badge variant="outline">{bill.state}</Badge>
+                          <Badge variant="secondary">{bill.billNumber}</Badge>
+                          <Badge className={statusColor(bill.status)}>{bill.status}</Badge>
+                          {bill.relevanceScore !== undefined && (
+                            <Badge className={scoreColor(bill.relevanceScore)}>
+                              Relevance: {bill.relevanceScore}/100
+                            </Badge>
+                          )}
+                        </div>
+                        <h3 className="font-semibold text-sm leading-tight">
+                          {bill.title}
+                        </h3>
+                        {bill.description && bill.description !== bill.title && (
+                          <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                            {bill.description}
+                          </p>
+                        )}
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Last action: {bill.lastAction || "N/A"} ({bill.lastActionDate || "N/A"})
+                        </p>
+                        {bill.sponsors && bill.sponsors.length > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            Sponsors: {bill.sponsors.join(", ")}
+                          </p>
+                        )}
+                        {bill.lastChecked && (
+                          <p className="text-xs text-muted-foreground/60">
+                            Last checked: {new Date(bill.lastChecked).toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRefresh(bill.id, bill.legiscanBillId)}
+                          disabled={isRefreshing}
+                          title="Refresh status"
+                        >
+                          {isRefreshing ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-4 w-4" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleAnalyze(bill.id)}
+                          disabled={isAnalyzing}
+                          title="Analyze for 1A concerns"
+                        >
+                          {isAnalyzing ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Brain className="h-4 w-4" />
+                          )}
+                        </Button>
+                        {bill.url && (
+                          <a
+                            href={bill.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center h-8 w-8 rounded-md hover:bg-accent"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </a>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            removeBill(bill.id);
+                            toast.success(`Removed ${bill.billNumber}`);
+                          }}
+                          title="Remove from tracking"
+                          className="text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Analysis */}
+                    {bill.relevanceSummary && (
+                      <div className="bg-muted/50 rounded-lg p-3 text-sm space-y-2">
+                        <p>{bill.relevanceSummary}</p>
+                        {bill.firstAmendmentConcerns && bill.firstAmendmentConcerns.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {bill.firstAmendmentConcerns.map((c) => (
+                              <Badge key={c} variant="outline" className="text-xs">
+                                <AlertTriangle className="h-3 w-3 mr-1" />
+                                {c}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Subjects */}
+                    {bill.subjects && bill.subjects.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {bill.subjects.map((s) => (
+                          <Badge key={s} variant="outline" className="text-xs font-normal">
+                            {s}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
