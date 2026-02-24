@@ -174,53 +174,64 @@ export async function analyzeBill(
   return data;
 }
 
-// Parse plain text bill references like "FL SB 482", "FL S0482", "CA AB 1234"
-export function parsePlainBillRef(text: string): { state: string; billNumber: string } | null {
-  const t = text.trim().toUpperCase();
-  // Match: STATE BILLTYPE NUMBER  e.g. "FL SB 482" or "FL S0482" or "CA AB1234"
-  const match = t.match(/^([A-Z]{2})\s+(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)$/i);
-  if (match) {
-    const state = match[1];
-    const prefix = match[2];
-    const num = match[3];
-    return { state, billNumber: `${prefix}${num}` };
+// Map of state legislature hostnames to state abbreviations
+const STATE_HOSTS: Record<string, string> = {
+  "legislature.state.al.us": "AL", "akleg.gov": "AK", "azleg.gov": "AZ",
+  "arkleg.state.ar.us": "AR", "leginfo.legislature.ca.gov": "CA",
+  "leg.colorado.gov": "CO", "cga.ct.gov": "CT", "legis.delaware.gov": "DE",
+  "flsenate.gov": "FL", "myfloridahouse.gov": "FL", "legis.ga.gov": "GA",
+  "capitol.hawaii.gov": "HI", "legislature.idaho.gov": "ID", "ilga.gov": "IL",
+  "iga.in.gov": "IN", "legis.iowa.gov": "IA", "kslegislature.gov": "KS",
+  "legislature.ky.gov": "KY", "legis.la.gov": "LA", "legislature.maine.gov": "ME",
+  "mgaleg.maryland.gov": "MD", "malegislature.gov": "MA", "legislature.mi.gov": "MI",
+  "revisor.mn.gov": "MN", "legislature.ms.gov": "MS", "moga.mo.gov": "MO",
+  "laws.leg.mt.gov": "MT", "nebraskalegislature.gov": "NE", "leg.state.nv.us": "NV",
+  "gencourt.state.nh.us": "NH", "njleg.state.nj.us": "NJ", "nmlegis.gov": "NM",
+  "nysenate.gov": "NY", "assembly.state.ny.us": "NY", "ncleg.gov": "NC",
+  "ndlegis.gov": "ND", "legislature.ohio.gov": "OH", "oklegislature.gov": "OK",
+  "olis.oregonlegislature.gov": "OR", "legis.state.pa.us": "PA",
+  "webserver.rilegislature.gov": "RI", "scstatehouse.gov": "SC",
+  "sdlegislature.gov": "SD", "capitol.tn.gov": "TN", "capitol.texas.gov": "TX",
+  "le.utah.gov": "UT", "legislature.vermont.gov": "VT", "lis.virginia.gov": "VA",
+  "leg.wa.gov": "WA", "wvlegislature.gov": "WV", "legis.wisconsin.gov": "WI",
+  "wyoleg.gov": "WY",
+};
+
+function stateFromHost(host: string): string | null {
+  for (const [domain, st] of Object.entries(STATE_HOSTS)) {
+    if (host.includes(domain)) return st;
   }
   return null;
 }
 
-// Parse a state legislature URL to extract state and bill number
-export function parseStateBillUrl(url: string): { state: string; billNumber: string } | null {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.toLowerCase();
-    const path = u.pathname;
-    const parts = path.split("/").filter(Boolean);
+/**
+ * Parse any user input (URL or plain text) into { state, billNumber }.
+ *
+ * Supported inputs:
+ *   - LegiScan URL:  https://legiscan.com/FL/bill/S0482/2026
+ *   - State URL:     https://www.flsenate.gov/Session/Bill/2026/482
+ *   - Congress URL:  https://www.congress.gov/bill/118th-congress/house-bill/1234
+ *   - Plain text:    FL S0482, FL SB 482, CA AB 1234, TX HB1234
+ */
+export function parseBillInput(input: string): { state: string; billNumber: string } | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
 
-    // LegiScan: https://legiscan.com/FL/bill/S0482/2026
+  // ── Try as URL first ──
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    const parts = u.pathname.split("/").filter(Boolean);
+
+    // LegiScan: /FL/bill/S0482/2026
     if (host.includes("legiscan.com")) {
-      // parts = ["FL", "bill", "S0482", "2026"]
       const billIdx = parts.indexOf("bill");
       if (billIdx >= 0 && parts[billIdx - 1] && parts[billIdx + 1]) {
         return { state: parts[billIdx - 1].toUpperCase(), billNumber: parts[billIdx + 1] };
       }
     }
 
-    // Florida: https://www.flsenate.gov/Session/Bill/2026/482
-    // LegiScan uses S0482 (S + zero-padded to 4 digits) for senate, H0482 for house
-    if (host.includes("flsenate.gov") || host.includes("myfloridahouse.gov")) {
-      const billIdx = parts.indexOf("Bill") !== -1 ? parts.indexOf("Bill") : parts.indexOf("bill");
-      if (billIdx >= 0 && parts[billIdx + 2]) {
-        const num = parts[billIdx + 2];
-        if (/^\d+$/.test(num)) {
-          const prefix = host.includes("flsenate.gov") ? "S" : "H";
-          const padded = num.padStart(4, "0");
-          return { state: "FL", billNumber: `${prefix}${padded}` };
-        }
-        return { state: "FL", billNumber: num };
-      }
-    }
-
-    // Congress.gov: https://www.congress.gov/bill/118th-congress/house-bill/1234
+    // Congress.gov: /bill/118th-congress/house-bill/1234
     if (host.includes("congress.gov")) {
       const billIdx = parts.indexOf("bill");
       if (billIdx >= 0 && parts[billIdx + 2]) {
@@ -230,139 +241,59 @@ export function parseStateBillUrl(url: string): { state: string; billNumber: str
       }
     }
 
-    // California: https://leginfo.legislature.ca.gov/faces/billNavClient.xhtml?bill_id=202520260SB1
-    if (host.includes("leginfo.legislature.ca.gov")) {
-      const billId = u.searchParams.get("bill_id");
-      if (billId) {
-        const match = billId.match(/(SB|AB|SCR|ACR|SJR|AJR|SR|AR)\d+$/);
-        if (match) return { state: "CA", billNumber: match[0] };
+    // Any state legislature URL — figure out the state from the hostname,
+    // then extract a bill-number-like token from the URL path/query
+    const state = stateFromHost(host);
+    if (state) {
+      const fullText = (u.pathname + " " + u.search).toUpperCase();
+
+      // Look for explicit bill number pattern in URL (e.g. HB1234, SB 482, S0482)
+      const billMatch = fullText.match(/\b(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)\b/);
+      if (billMatch) {
+        return { state, billNumber: `${billMatch[1]}${billMatch[2].padStart(4, "0")}` };
+      }
+
+      // Florida special case: /Session/Bill/2026/482 — just a bare number at the end
+      if (host.includes("flsenate.gov") || host.includes("myfloridahouse.gov")) {
+        const lastNum = parts.filter((p) => /^\d+$/.test(p)).pop();
+        if (lastNum) {
+          const prefix = host.includes("flsenate.gov") ? "S" : "H";
+          return { state: "FL", billNumber: `${prefix}${lastNum.padStart(4, "0")}` };
+        }
+      }
+
+      // Generic: grab the last path segment that looks like a number
+      const lastNum = parts.filter((p) => /^\d+$/.test(p)).pop();
+      if (lastNum) {
+        return { state, billNumber: lastNum };
       }
     }
-
-    // New York: https://www.nysenate.gov/legislation/bills/2025/S1234
-    if (host.includes("nysenate.gov")) {
-      const last = parts[parts.length - 1];
-      if (last && /^[SA]\d+/.test(last)) {
-        return { state: "NY", billNumber: last };
-      }
-    }
-
-    // Texas: https://capitol.texas.gov/BillLookup/History.aspx?LegSess=89R&Bill=HB1234
-    if (host.includes("capitol.texas.gov")) {
-      const bill = u.searchParams.get("Bill");
-      if (bill) return { state: "TX", billNumber: bill };
-    }
-
-    // Illinois: https://www.ilga.gov/legislation/billstatus.asp?DocNum=1234&GESSION_ID=...&DocTypeID=HB
-    if (host.includes("ilga.gov")) {
-      const docNum = u.searchParams.get("DocNum");
-      const docType = u.searchParams.get("DocTypeID");
-      if (docNum && docType) return { state: "IL", billNumber: `${docType}${docNum}` };
-    }
-
-    // Generic fallback: try to extract a bill-number-like pattern from the URL
-    const billPattern = /\b(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)\b/i;
-    const fullUrl = u.pathname + u.search;
-    const match = fullUrl.match(billPattern);
-    if (match) {
-      // Try to guess state from hostname
-      const stateFromHost = guessStateFromHost(host);
-      if (stateFromHost) {
-        return { state: stateFromHost, billNumber: `${match[1].toUpperCase()} ${match[2]}` };
-      }
-    }
-
-    return null;
   } catch {
-    return null;
+    // Not a URL — fall through to plain text parsing
   }
-}
 
-function guessStateFromHost(host: string): string | null {
-  const stateHosts: Record<string, string> = {
-    "legislature.state.al.us": "AL", "akleg.gov": "AK", "azleg.gov": "AZ",
-    "arkleg.state.ar.us": "AR", "leginfo.legislature.ca.gov": "CA",
-    "leg.colorado.gov": "CO", "cga.ct.gov": "CT", "legis.delaware.gov": "DE",
-    "flsenate.gov": "FL", "myfloridahouse.gov": "FL", "legis.ga.gov": "GA",
-    "capitol.hawaii.gov": "HI", "legislature.idaho.gov": "ID", "ilga.gov": "IL",
-    "iga.in.gov": "IN", "legis.iowa.gov": "IA", "kslegislature.gov": "KS",
-    "legislature.ky.gov": "KY", "legis.la.gov": "LA", "legislature.maine.gov": "ME",
-    "mgaleg.maryland.gov": "MD", "malegislature.gov": "MA", "legislature.mi.gov": "MI",
-    "revisor.mn.gov": "MN", "legislature.ms.gov": "MS", "moga.mo.gov": "MO",
-    "laws.leg.mt.gov": "MT", "nebraskalegislature.gov": "NE", "leg.state.nv.us": "NV",
-    "gencourt.state.nh.us": "NH", "njleg.state.nj.us": "NJ", "nmlegis.gov": "NM",
-    "nysenate.gov": "NY", "assembly.state.ny.us": "NY", "ncleg.gov": "NC",
-    "ndlegis.gov": "ND", "legislature.ohio.gov": "OH", "oklegislature.gov": "OK",
-    "olis.oregonlegislature.gov": "OR", "legis.state.pa.us": "PA",
-    "webserver.rilegislature.gov": "RI", "scstatehouse.gov": "SC",
-    "sdlegislature.gov": "SD", "capitol.tn.gov": "TN", "capitol.texas.gov": "TX",
-    "le.utah.gov": "UT", "legislature.vermont.gov": "VT", "lis.virginia.gov": "VA",
-    "leg.wa.gov": "WA", "wvlegislature.gov": "WV", "legis.wisconsin.gov": "WI",
-    "wyoleg.gov": "WY",
-  };
-  for (const [domain, state] of Object.entries(stateHosts)) {
-    if (host.includes(domain)) return state;
+  // ── Plain text: "FL S0482", "FL SB 482", "CA AB1234" ──
+  const textMatch = trimmed.toUpperCase().match(
+    /^([A-Z]{2})\s+(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)$/
+  );
+  if (textMatch) {
+    return { state: textMatch[1], billNumber: `${textMatch[2]}${textMatch[3]}` };
   }
+
   return null;
 }
 
-// Normalize bill number for comparison: strip spaces, uppercase
-function normalizeBillNum(bn: string): string {
-  return bn.replace(/\s+/g, "").toUpperCase();
-}
-
-// Check if a result matches the desired bill number (handles SB/S, HB/H variants)
-function billNumberMatches(resultNum: string, targetNum: string): boolean {
-  const r = normalizeBillNum(resultNum);
-  const t = normalizeBillNum(targetNum);
-  if (r === t) return true;
-  // SB482 should match S482, and vice versa
-  const variants = [
-    t,
-    t.replace(/^SB/, "S"), t.replace(/^S(?!B)/, "SB"),
-    t.replace(/^HB/, "H"), t.replace(/^H(?!B)/, "HB"),
-  ];
-  return variants.includes(r);
-}
-
-// Search LegiScan for a specific bill by state and bill number
+/**
+ * Find a bill on LegiScan by state and bill number.
+ * Simply searches with the bill number as query + state filter,
+ * then returns the first result. LegiScan's search is precise when
+ * given a state filter and a bill number like "S0482".
+ */
 export async function legiscanFindBill(
   apiKey: string,
   state: string,
   billNumber: string
 ): Promise<LegiscanSearchResult | null> {
-  // Extract the numeric portion for alternative searches
-  const numMatch = billNumber.match(/(\d+)/);
-  const num = numMatch ? numMatch[1] : billNumber;
-
-  // Try multiple search queries to maximize our chance of finding the bill
-  const queries = [billNumber];
-  // Also try with just the number, and with SB/S/HB/H prefixes
-  if (num !== billNumber) queries.push(num);
-  const prefixes = ["SB", "S", "HB", "H"];
-  for (const p of prefixes) {
-    const variant = `${p} ${num}`;
-    if (normalizeBillNum(variant) !== normalizeBillNum(billNumber)) {
-      queries.push(variant);
-    }
-  }
-
-  for (const query of queries) {
-    const results = await legiscanSearch(apiKey, query, state);
-
-    // Try to find a match on bill number (including SB/S variants)
-    const exact = results.find((r) => billNumberMatches(r.bill_number, billNumber));
-    if (exact) return exact;
-
-    // Also check with prefix variants
-    for (const prefix of prefixes) {
-      const match = results.find((r) =>
-        billNumberMatches(r.bill_number, `${prefix}${num}`)
-      );
-      if (match) return match;
-    }
-  }
-
-  // Don't blindly return the first result — it's probably wrong
-  return null;
+  const results = await legiscanSearch(apiKey, billNumber, state);
+  return results.length > 0 ? results[0] : null;
 }

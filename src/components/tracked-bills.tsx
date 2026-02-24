@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useApiKeys } from "@/lib/api-keys";
 import { useBills, Bill } from "@/lib/bills";
-import { parseStateBillUrl, parsePlainBillRef, legiscanFindBill, legiscanGetBill, analyzeBill, statusLabel, US_STATES } from "@/lib/legiscan";
+import { parseBillInput, legiscanFindBill, legiscanGetBill, analyzeBill, statusLabel, US_STATES } from "@/lib/legiscan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,11 +41,10 @@ export function TrackedBills() {
       return;
     }
 
-    // Try parsing as a URL first, then as plain text bill reference
-    const parsed = parseStateBillUrl(input) || parsePlainBillRef(input);
+    const parsed = parseBillInput(input);
     if (!parsed) {
       toast.error(
-        "Could not parse that input. Try a URL (e.g. flsenate.gov, legiscan.com, congress.gov) or a bill reference like 'FL SB 482'."
+        "Could not parse that input. Try a URL (e.g. flsenate.gov, legiscan.com) or a bill reference like 'FL S0482'."
       );
       return;
     }
