@@ -183,14 +183,15 @@ export function parseStateBillUrl(url: string): { state: string; billNumber: str
     const parts = path.split("/").filter(Boolean);
 
     // Florida: https://www.flsenate.gov/Session/Bill/2026/482
+    // LegiScan uses S0482 (S + zero-padded to 4 digits) for senate, H0482 for house
     if (host.includes("flsenate.gov") || host.includes("myfloridahouse.gov")) {
       const billIdx = parts.indexOf("Bill") !== -1 ? parts.indexOf("Bill") : parts.indexOf("bill");
       if (billIdx >= 0 && parts[billIdx + 2]) {
         const num = parts[billIdx + 2];
-        // If it's just a number, prefix with SB for senate / HB for house
         if (/^\d+$/.test(num)) {
-          const prefix = host.includes("flsenate.gov") ? "SB" : "HB";
-          return { state: "FL", billNumber: `${prefix} ${num}` };
+          const prefix = host.includes("flsenate.gov") ? "S" : "H";
+          const padded = num.padStart(4, "0");
+          return { state: "FL", billNumber: `${prefix}${padded}` };
         }
         return { state: "FL", billNumber: num };
       }
