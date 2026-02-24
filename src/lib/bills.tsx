@@ -9,7 +9,7 @@ import {
   deleteDoc,
   updateDoc,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { getDb } from "./firebase";
 import { useAuth } from "./auth";
 
 export interface Bill {
@@ -59,7 +59,7 @@ const BillsContext = createContext<BillsContextType>({
 });
 
 function billsCollection(uid: string) {
-  return collection(db, "users", uid, "bills");
+  return collection(getDb(), "users", uid, "bills");
 }
 
 // Firestore rejects undefined values — JSON round-trip removes them at all levels
@@ -108,7 +108,7 @@ export function BillsProvider({ children }: { children: React.ReactNode }) {
       if (!user) throw new Error("Not authenticated");
 
       // Write to Firestore FIRST — only update local state on success
-      const docRef = doc(db, "users", user.uid, "bills", bill.id);
+      const docRef = doc(getDb(), "users", user.uid, "bills", bill.id);
       await setDoc(docRef, toFirestore(bill));
       setBills((prev) => {
         if (prev.find((b) => b.id === bill.id)) return prev;
@@ -123,7 +123,7 @@ export function BillsProvider({ children }: { children: React.ReactNode }) {
       if (!user) throw new Error("Not authenticated");
 
       // Delete from Firestore FIRST
-      const docRef = doc(db, "users", user.uid, "bills", id);
+      const docRef = doc(getDb(), "users", user.uid, "bills", id);
       await deleteDoc(docRef);
       setBills((prev) => prev.filter((b) => b.id !== id));
     },
@@ -135,7 +135,7 @@ export function BillsProvider({ children }: { children: React.ReactNode }) {
       if (!user) throw new Error("Not authenticated");
 
       // Write to Firestore FIRST
-      const docRef = doc(db, "users", user.uid, "bills", id);
+      const docRef = doc(getDb(), "users", user.uid, "bills", id);
       await updateDoc(docRef, toFirestore(updates));
       setBills((prev) =>
         prev.map((b) => (b.id === id ? { ...b, ...updates } : b))

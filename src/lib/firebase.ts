@@ -1,6 +1,6 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import { getAuth, type Auth } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import { getAuth as _getAuth, type Auth } from "firebase/auth";
+import { getFirestore as _getFirestore, type Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -23,16 +23,12 @@ function getApp(): FirebaseApp {
   return _app;
 }
 
-export const auth: Auth = new Proxy({} as Auth, {
-  get(_, prop) {
-    if (!_auth) _auth = getAuth(getApp());
-    return (_auth as unknown as Record<string | symbol, unknown>)[prop];
-  },
-});
+export function getAuth(): Auth {
+  if (!_auth) _auth = _getAuth(getApp());
+  return _auth;
+}
 
-export const db: Firestore = new Proxy({} as Firestore, {
-  get(_, prop) {
-    if (!_db) _db = getFirestore(getApp());
-    return (_db as unknown as Record<string | symbol, unknown>)[prop];
-  },
-});
+export function getDb(): Firestore {
+  if (!_db) _db = _getFirestore(getApp());
+  return _db;
+}

@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import { db } from "./firebase";
+import { getDb } from "./firebase";
 import { useAuth } from "./auth";
 
 export interface ApiKeys {
@@ -42,7 +42,7 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
     const loadKeys = async () => {
       setLoading(true);
       try {
-        const docRef = doc(db, "users", user.uid, "settings", "apiKeys");
+        const docRef = doc(getDb(), "users", user.uid, "settings", "apiKeys");
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data() as ApiKeys;
@@ -66,7 +66,7 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
       if (!user) throw new Error("Not authenticated");
 
       // Write to Firestore FIRST — only update local state on success
-      const docRef = doc(db, "users", user.uid, "settings", "apiKeys");
+      const docRef = doc(getDb(), "users", user.uid, "settings", "apiKeys");
       await setDoc(docRef, newKeys);
       setKeysState(newKeys);
     },
