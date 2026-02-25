@@ -287,6 +287,107 @@ export function parseBillInput(input: string): { state: string; billNumber: stri
   return null;
 }
 
+// ─── State-specific bill numbering conventions ────────────────────
+
+/**
+ * Bill numbering conventions by state.
+ * 
+ * Common patterns:
+ * - Most states: No zero-padding (HB123, SB45)
+ * - New York: 5-digit zero-padding (S09005, A00612)
+ * - California: No zero-padding (SB1, AB123)
+ * - Florida: 4-digit zero-padding (S0482, H1503)
+ * - Texas: No zero-padding (HB1, SB123)
+ * 
+ * Prefixes vary by state:
+ * - Senate: S, SB, Sen
+ * - House: H, HB, HA (Assembly in some states: A, AB)
+ * - Resolutions: SJR, HJR, SR, HR, SCR, HCR, SJR, AJR
+ */
+const STATE_BILL_CONVENTIONS: Record<string, { 
+  zeroPadding?: number; 
+  prefixes: string[];
+  notes?: string;
+}> = {
+  NY: { zeroPadding: 5, prefixes: ["S", "A"], notes: "5-digit zero-padding, A for Assembly" },
+  FL: { zeroPadding: 4, prefixes: ["S", "H", "SB", "HB"], notes: "4-digit zero-padding" },
+  CA: { prefixes: ["SB", "AB", "SJR", "AJR", "SCR", "ACR"], notes: "AB for Assembly Bills" },
+  TX: { prefixes: ["HB", "SB", "HJR", "SJR", "HR", "SR", "HCR", "SCR"], notes: "No zero-padding" },
+  VA: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  PA: { prefixes: ["HB", "SB", "HR", "SR"], notes: "No zero-padding" },
+  IL: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  OH: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  MI: { prefixes: ["HB", "SB", "HJR", "SJR", "HR", "SR"], notes: "No zero-padding" },
+  GA: { prefixes: ["HB", "SB", "HR", "SR"], notes: "No zero-padding" },
+  NC: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  NJ: { prefixes: ["A", "S", "AJR", "SJR", "ACR", "SCR"], notes: "A for Assembly" },
+  WA: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  MA: { prefixes: ["H", "S", "HD", "SD"], notes: "H/S prefixes, HD/SD for documents" },
+  AZ: { prefixes: ["HB", "SB", "HCR", "SCR", "HM", "SM"], notes: "HM/SM for memorials" },
+  TN: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  IN: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  MO: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  MD: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  WI: { prefixes: ["AB", "SB", "AJR", "SJR"], notes: "AB for Assembly Bills" },
+  MN: { prefixes: ["HF", "SF"], notes: "HF/SF (House/Senate File)" },
+  CO: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  AL: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  SC: { prefixes: ["H", "S"], notes: "Simple H/S prefix" },
+  LA: { prefixes: ["HB", "SB", "HCR", "SCR"], notes: "No zero-padding" },
+  KY: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  OR: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  OK: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  CT: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  IA: { prefixes: ["HF", "SF", "HJR", "SJR"], notes: "HF/SF (House/Senate File)" },
+  MS: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  AR: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  KS: { prefixes: ["HB", "SB", "HCR", "SCR"], notes: "No zero-padding" },
+  UT: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  NV: { prefixes: ["AB", "SB", "AJR", "SJR", "ACR", "SCR"], notes: "AB for Assembly Bills" },
+  NM: { prefixes: ["HB", "SB", "HJR", "SJR", "HM", "SM"], notes: "HM/SM for memorials" },
+  WV: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  NE: { prefixes: ["LB", "LR"], notes: "Unicameral: LB (Legislative Bill), LR (Resolution)" },
+  ID: { prefixes: ["H", "S", "HJR", "SJR", "HCR", "SCR"], notes: "Simple H/S prefix" },
+  HI: { prefixes: ["HB", "SB", "HCR", "SCR"], notes: "No zero-padding" },
+  NH: { prefixes: ["HB", "SB"], notes: "No zero-padding" },
+  ME: { prefixes: ["HP", "SP", "LD"], notes: "HP/SP (House/Senate Paper), LD (Legislative Document)" },
+  RI: { prefixes: ["H", "S"], notes: "Simple H/S prefix" },
+  MT: { prefixes: ["HB", "SB", "HJ", "SJ"], notes: "HJ/SJ for joint resolutions" },
+  DE: { prefixes: ["HB", "SB", "HCR", "SCR", "HJR", "SJR"], notes: "No zero-padding" },
+  SD: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
+  ND: { prefixes: ["HB", "SB", "HCR", "SCR"], notes: "No zero-padding" },
+  AK: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
+  VT: { prefixes: ["H", "S"], notes: "Simple H/S prefix" },
+  WY: { prefixes: ["HB", "SB", "HJ", "SJ"], notes: "HJ/SJ for joint resolutions" },
+  DC: { prefixes: ["B", "R", "PR"], notes: "B (Bill), R (Resolution), PR (Proposed Resolution)" },
+  US: { prefixes: ["HR", "S", "HJRES", "SJRES", "HCONRES", "SCONRES"], notes: "Federal bills" },
+};
+
+function normalizeBillNumber(state: string, billType: string, billNum: string): string[] {
+  const convention = STATE_BILL_CONVENTIONS[state];
+  const variants: string[] = [];
+  const num = billNum.replace(/^0+/, ""); // Strip leading zeros
+  const type = billType.toUpperCase();
+  
+  if (convention?.zeroPadding) {
+    // Add zero-padded version
+    variants.push(`${type}${num.padStart(convention.zeroPadding, "0")}`);
+  }
+  
+  // Add non-padded version
+  variants.push(`${type}${num}`);
+  
+  // Add space-separated version
+  variants.push(`${type} ${num}`);
+  
+  // Add zero-padded space-separated if applicable
+  if (convention?.zeroPadding) {
+    variants.push(`${type} ${num.padStart(convention.zeroPadding, "0")}`);
+  }
+  
+  return [...new Set(variants)]; // Remove duplicates
+}
+
 // ─── LegiScan bill lookup by number (via getMasterList) ────────────
 
 interface MasterListEntry {
@@ -342,37 +443,54 @@ async function getMasterList(
  * Find a specific bill on LegiScan by state and bill number.
  *
  * Uses getSessionList → getMasterList → match by bill_number.
- * This is a direct lookup, NOT a full-text search, so it always
- * returns the correct bill.
+ * Tries multiple format variations to handle state-specific conventions
+ * (e.g., NY S09005 vs S9005, FL S0482 vs SB482).
  */
 export async function legiscanFindBill(
   apiKey: string,
   state: string,
   billNumber: string
 ): Promise<LegiscanSearchResult | null> {
-  const target = billNumber.replace(/\s+/g, "").toUpperCase();
-
-  // 1. Get sessions for this state (most recent first)
+  // Parse the bill number into type and number
+  const match = billNumber.match(/^([A-Z]+)\s*(\d+)$/i);
+  if (!match) return null;
+  
+  const billType = match[1];
+  const billNum = match[2];
+  
+  // Generate all possible format variations for this state
+  const variants = normalizeBillNumber(state, billType, billNum);
+  
+  // Also add the original input as-is
+  variants.push(billNumber.replace(/\s+/g, "").toUpperCase());
+  
+  // Get sessions for this state (most recent first)
   const sessions = await getSessionList(apiKey, state);
   if (sessions.length === 0) return null;
 
   // Try the two most recent sessions
   for (const session of sessions.slice(0, 2)) {
     const bills = await getMasterList(apiKey, session.session_id);
-    const match = bills.find(
-      (b) => b.number.replace(/\s+/g, "").toUpperCase() === target
-    );
-    if (match) {
-      return {
-        relevance: 100,
-        bill_id: match.bill_id,
-        bill_number: match.number,
-        title: match.title,
-        state,
-        last_action: match.last_action,
-        last_action_date: match.last_action_date,
-        url: match.url,
-      };
+    
+    // Try each variant
+    for (const variant of variants) {
+      const normalized = variant.replace(/\s+/g, "").toUpperCase();
+      const match = bills.find(
+        (b) => b.number.replace(/\s+/g, "").toUpperCase() === normalized
+      );
+      
+      if (match) {
+        return {
+          relevance: 100,
+          bill_id: match.bill_id,
+          bill_number: match.number,
+          title: match.title,
+          state,
+          last_action: match.last_action,
+          last_action_date: match.last_action_date,
+          url: match.url,
+        };
+      }
     }
   }
 
