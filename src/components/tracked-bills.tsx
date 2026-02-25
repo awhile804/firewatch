@@ -213,20 +213,10 @@ export function TrackedBills() {
     );
   };
 
-  const addBatchRow = () => {
-    setBatchRows([...batchRows, { state: "", type: "", number: "" }]);
-  };
-
   const updateBatchRow = (index: number, field: keyof BatchRow, value: string) => {
     const updated = [...batchRows];
     updated[index][field] = value;
     setBatchRows(updated);
-  };
-
-  const removeBatchRow = (index: number) => {
-    if (batchRows.length > 1) {
-      setBatchRows(batchRows.filter((_, i) => i !== index));
-    }
   };
 
   const handleRefresh = async (billId: string, legiscanBillId?: number): Promise<boolean> => {
@@ -478,79 +468,75 @@ export function TrackedBills() {
             <CardTitle className="text-base">Batch Upload</CardTitle>
           </div>
           <CardDescription>
-            Paste from Excel/spreadsheet (3 columns: State, Type, Number) or fill in manually
+            Click into a cell and paste from Excel. 3 columns: State, Type, Number.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="space-y-3">
-            <div className="border rounded-md" onPaste={handleBatchPaste}>
-              <div className="grid grid-cols-[100px_120px_100px_auto] gap-2 p-2 bg-muted/50 border-b font-medium text-sm">
-                <div>State</div>
-                <div>Type</div>
-                <div>Number</div>
-                <div></div>
-              </div>
-              <div className="max-h-64 overflow-y-auto">
-                {batchRows.map((row, index) => (
-                  <div key={index} className="grid grid-cols-[100px_120px_100px_auto] gap-2 p-2 border-b last:border-b-0">
-                    <Select value={row.state} onValueChange={(v) => updateBatchRow(index, "state", v)}>
-                      <SelectTrigger className="h-8">
-                        <SelectValue placeholder="State" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(US_STATES).map(([code]) => (
-                          <SelectItem key={code} value={code}>
-                            {code}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      placeholder="SB, HB, etc."
-                      value={row.type}
-                      onChange={(e) => updateBatchRow(index, "type", e.target.value.toUpperCase())}
-                      className="h-8"
-                    />
-                    <Input
-                      placeholder="141"
-                      value={row.number}
-                      onChange={(e) => updateBatchRow(index, "number", e.target.value)}
-                      className="h-8"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => removeBatchRow(index)}
-                      disabled={batchRows.length === 1}
-                      className="h-8"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
+            <div
+              className="border rounded-md overflow-hidden font-mono text-sm"
+              onPaste={handleBatchPaste}
+            >
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="bg-muted/50">
+                    <th className="border-b border-r px-3 py-2 text-left font-semibold w-24">State</th>
+                    <th className="border-b border-r px-3 py-2 text-left font-semibold w-28">Type</th>
+                    <th className="border-b px-3 py-2 text-left font-semibold w-28">Number</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batchRows.map((row, i) => (
+                    <tr key={i} className="border-b last:border-b-0 hover:bg-muted/20">
+                      <td className="border-r px-3 py-1.5">
+                        <input
+                          className="w-full bg-transparent outline-none uppercase"
+                          value={row.state}
+                          onChange={(e) => updateBatchRow(i, "state", e.target.value.toUpperCase())}
+                          placeholder="VA"
+                        />
+                      </td>
+                      <td className="border-r px-3 py-1.5">
+                        <input
+                          className="w-full bg-transparent outline-none uppercase"
+                          value={row.type}
+                          onChange={(e) => updateBatchRow(i, "type", e.target.value.toUpperCase())}
+                          placeholder="SB"
+                        />
+                      </td>
+                      <td className="px-3 py-1.5">
+                        <input
+                          className="w-full bg-transparent outline-none"
+                          value={row.number}
+                          onChange={(e) => updateBatchRow(i, "number", e.target.value)}
+                          placeholder="141"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="flex justify-between items-center">
+              <p className="text-xs text-muted-foreground">
+                {batchRows.filter(r => r.state && r.type && r.number).length} of {batchRows.length} rows ready
+              </p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={addBatchRow}>
-                  <Plus className="h-4 w-4 mr-1" />
-                  Add Row
+                <Button variant="outline" size="sm" onClick={() => setBatchRows([{ state: "", type: "", number: "" }])}>
+                  Clear
                 </Button>
-                <p className="text-xs text-muted-foreground self-center">
-                  {batchRows.filter(r => r.state && r.type && r.number).length} valid rows
-                </p>
+                <Button 
+                  onClick={handleBatchUpload} 
+                  disabled={batchProcessing || batchRows.filter(r => r.state && r.type && r.number).length === 0}
+                >
+                  {batchProcessing ? (
+                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  ) : (
+                    <Upload className="h-4 w-4 mr-2" />
+                  )}
+                  {batchProcessing ? "Processing..." : "Upload All"}
+                </Button>
               </div>
-              <Button 
-                onClick={handleBatchUpload} 
-                disabled={batchProcessing || batchRows.filter(r => r.state && r.type && r.number).length === 0}
-              >
-                {batchProcessing ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                ) : (
-                  <Upload className="h-4 w-4 mr-2" />
-                )}
-                {batchProcessing ? "Processing..." : "Upload All"}
-              </Button>
             </div>
           </div>
         </CardContent>
