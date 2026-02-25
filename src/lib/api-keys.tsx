@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getDb } from "./firebase";
 import { useAuth } from "./auth";
+import { encrypt, decrypt, isEncrypted } from "./crypto";
 
 export interface ApiKeys {
   legiscan: string;
@@ -46,10 +47,28 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data() as ApiKeys;
-          setKeysState({
-            legiscan: data.legiscan || "",
-            openai: data.openai || "",
-          });
+
+          // Decrypt stored keys
+          const legiscan = data.legiscan
+            ? await decrypt(data.legiscan, user.uid)
+            : "";
+          const openai = data.openai
+            ? await decrypt(data.openai, user.uid)
+            : "";
+
+          setKeysState({ legiscan, openai });
+
+          // Migrate: if keys were stored as plaintext, re-encrypt them
+          const needsMigration =
+            (data.legiscan && !isEncrypted(data.legiscan)) ||
+            (data.openai && !isEncrypted(data.openai));
+          if (needsMigration) {
+            const encrypted = {
+              legiscan: legiscan ? await encrypt(legiscan, user.uid) : "",
+              openai: openai ? await encrypt(openai, user.uid) : "",
+            };
+            await setDoc(docRef, encrypted);
+          }
         }
       } catch (err) {
         console.error("Failed to load API keys:", err);
@@ -65,9 +84,13 @@ export function ApiKeysProvider({ children }: { children: React.ReactNode }) {
     async (newKeys: ApiKeys) => {
       if (!user) throw new Error("Not authenticated");
 
-      // Write to Firestore FIRST — only update local state on success
+      // Encrypt before writing to Firestore
       const docRef = doc(getDb(), "users", user.uid, "settings", "apiKeys");
-      await setDoc(docRef, newKeys);
+      const encrypted = {
+        legiscan: newKeys.legiscan ? await encrypt(newKeys.legiscan, user.uid) : "",
+        openai: newKeys.openai ? await encrypt(newKeys.openai, user.uid) : "",
+      };
+      await setDoc(docRef, encrypted);
       setKeysState(newKeys);
     },
     [user]
