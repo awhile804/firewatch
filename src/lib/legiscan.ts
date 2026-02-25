@@ -357,7 +357,7 @@ const STATE_BILL_CONVENTIONS: Record<string, {
   SD: { prefixes: ["HB", "SB", "HJR", "SJR", "HCR", "SCR"], notes: "No zero-padding" },
   ND: { prefixes: ["HB", "SB", "HCR", "SCR"], notes: "No zero-padding" },
   AK: { prefixes: ["HB", "SB", "HJR", "SJR"], notes: "No zero-padding" },
-  VT: { prefixes: ["H", "S"], notes: "Simple H/S prefix" },
+  VT: { zeroPadding: 4, prefixes: ["H", "S"], notes: "4-digit zero-padding (S0023)" },
   WY: { prefixes: ["HB", "SB", "HJ", "SJ"], notes: "HJ/SJ for joint resolutions" },
   DC: { prefixes: ["B", "R", "PR"], notes: "B (Bill), R (Resolution), PR (Proposed Resolution)" },
   US: { prefixes: ["HR", "S", "HJRES", "SJRES", "HCONRES", "SCONRES"], notes: "Federal bills" },
@@ -369,20 +369,25 @@ function normalizeBillNumber(state: string, billType: string, billNum: string): 
   const num = billNum.replace(/^0+/, ""); // Strip leading zeros
   const type = billType.toUpperCase();
   
-  if (convention?.zeroPadding) {
-    // Add zero-padded version
-    variants.push(`${type}${num.padStart(convention.zeroPadding, "0")}`);
-  }
-  
-  // Add non-padded version
+  // Always try non-padded
   variants.push(`${type}${num}`);
-  
-  // Add space-separated version
   variants.push(`${type} ${num}`);
   
-  // Add zero-padded space-separated if applicable
-  if (convention?.zeroPadding) {
-    variants.push(`${type} ${num.padStart(convention.zeroPadding, "0")}`);
+  // Try common padding lengths (3, 4, 5 digits) to handle all states
+  // LegiScan may normalize differently than documented
+  for (const padLength of [3, 4, 5]) {
+    if (num.length <= padLength) {
+      const padded = num.padStart(padLength, "0");
+      variants.push(`${type}${padded}`);
+      variants.push(`${type} ${padded}`);
+    }
+  }
+  
+  // If state has documented convention, prioritize that
+  if (convention?.zeroPadding && !variants.includes(`${type}${num.padStart(convention.zeroPadding, "0")}`)) {
+    const padded = num.padStart(convention.zeroPadding, "0");
+    variants.push(`${type}${padded}`);
+    variants.push(`${type} ${padded}`);
   }
   
   return [...new Set(variants)]; // Remove duplicates
