@@ -41,8 +41,9 @@ export function TrackedBills() {
   const [manualBillNumber, setManualBillNumber] = useState("");
   const [addingManual, setAddingManual] = useState(false);
   
-  // Batch upload
-  const [batchInput, setBatchInput] = useState("");
+  // Batch upload - spreadsheet style
+  type BatchRow = { state: string; type: string; number: string };
+  const [batchRows, setBatchRows] = useState<BatchRow[]>([{ state: "", type: "", number: "" }]);
   const [batchProcessing, setBatchProcessing] = useState(false);
 
   const trackBill = async (state: string, billNumber: string, originalInput: string, silent = false) => {
@@ -138,44 +139,61 @@ export function TrackedBills() {
     }
   };
 
-  const handleBatchUpload = async () => {
-    if (!batchInput.trim()) {
-      toast.error("Please paste bill references to upload.");
-      return;
+  const handleBatchPaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    const pastedText = e.clipboardData.getData("text");
+    const lines = pastedText.split("\n").map(l => l.trim()).filter(Boolean);
+    
+    const newRows: BatchRow[] = [];
+    for (const line of lines) {
+      // Try tab-separated (Excel default) or comma-separated
+      const parts = line.includes("\t") ? line.split("\t") : line.split(/[,\s]+/);
+      if (parts.length >= 3) {
+        newRows.push({
+          state: parts[0].trim().toUpperCase(),
+          type: parts[1].trim().toUpperCase(),
+          number: parts[2].trim(),
+        });
+      } else if (parts.length === 2) {
+        // Handle "STATE TYPE+NUMBER" format like "VA SB141"
+        const match = parts[1].match(/^([A-Z]+)(\d+)$/i);
+        if (match) {
+          newRows.push({
+            state: parts[0].trim().toUpperCase(),
+            type: match[1].toUpperCase(),
+            number: match[2],
+          });
+        }
+      }
     }
+    
+    if (newRows.length > 0) {
+      setBatchRows(newRows);
+    }
+  };
 
+  const handleBatchUpload = async () => {
     if (!hasLegiscan) {
       toast.error("LegiScan API key required. Go to Settings to add it.");
       return;
     }
 
-    // Parse input: each line should be "STATE TYPE NUMBER" (e.g., "VA SB 141")
-    const lines = batchInput.trim().split("\n").map(l => l.trim()).filter(Boolean);
-    const parsed: Array<{ state: string; billNumber: string; original: string }> = [];
-
-    for (const line of lines) {
-      const match = line.match(/^([A-Z]{2})\s+(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)$/i);
-      if (match) {
-        parsed.push({
-          state: match[1].toUpperCase(),
-          billNumber: `${match[2].toUpperCase()}${match[3]}`,
-          original: line,
-        });
-      }
-    }
-
-    if (parsed.length === 0) {
-      toast.error("No valid bill references found. Format: STATE TYPE NUMBER (e.g., VA SB 141)");
+    const validRows = batchRows.filter(r => r.state && r.type && r.number);
+    if (validRows.length === 0) {
+      toast.error("Please fill in at least one complete row (State, Type, Number).");
       return;
     }
 
     setBatchProcessing(true);
     const results = { success: 0, failed: 0, skipped: 0 };
 
-    toast.info(`Processing ${parsed.length} bills...`);
+    toast.info(`Processing ${validRows.length} bills...`);
 
-    for (const { state, billNumber, original } of parsed) {
-      const result = await trackBill(state, billNumber, original, true);
+    for (const row of validRows) {
+      const billNumber = `${row.type}${row.number}`;
+      const reference = `${row.state} ${billNumber}`;
+      const result = await trackBill(row.state, billNumber, reference, true);
+      
       if (result?.success) {
         results.success++;
       } else if (result?.error === "Already tracked") {
@@ -188,11 +206,27 @@ export function TrackedBills() {
     }
 
     setBatchProcessing(false);
-    setBatchInput("");
+    setBatchRows([{ state: "", type: "", number: "" }]);
 
     toast.success(
       `Batch complete: ${results.success} added, ${results.skipped} already tracked, ${results.failed} failed`
     );
+  };
+
+  const addBatchRow = () => {
+    setBatchRows([...batchRows, { state: "", type: "", number: "" }]);
+  };
+
+  const updateBatchRow = (index: number, field: keyof BatchRow, value: string) => {
+    const updated = [...batchRows];
+    updated[index][field] = value;
+    setBatchRows(updated);
+  };
+
+  const removeBatchRow = (index: number) => {
+    if (batchRows.length > 1) {
+      setBatchRows(batchRows.filter((_, i) => i !== index));
+    }
   };
 
   const handleRefresh = async (billId: string, legiscanBillId?: number): Promise<boolean> => {
@@ -444,24 +478,71 @@ export function TrackedBills() {
             <CardTitle className="text-base">Batch Upload</CardTitle>
           </div>
           <CardDescription>
-            Paste multiple bills (one per line) in format: STATE TYPE NUMBER (e.g., VA SB 141)
+            Paste from Excel/spreadsheet (3 columns: State, Type, Number) or fill in manually
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="space-y-3">
-            <Textarea
-              placeholder={`VA SB 141\nVT S 23\nFL HB 1503\nFL SB 482\nTN SB 1624\nNY A 10005\nNY S 9005`}
-              value={batchInput}
-              onChange={(e) => setBatchInput(e.target.value)}
-              className="min-h-32 font-mono text-sm"
-            />
+            <div className="border rounded-md" onPaste={handleBatchPaste}>
+              <div className="grid grid-cols-[100px_120px_100px_auto] gap-2 p-2 bg-muted/50 border-b font-medium text-sm">
+                <div>State</div>
+                <div>Type</div>
+                <div>Number</div>
+                <div></div>
+              </div>
+              <div className="max-h-64 overflow-y-auto">
+                {batchRows.map((row, index) => (
+                  <div key={index} className="grid grid-cols-[100px_120px_100px_auto] gap-2 p-2 border-b last:border-b-0">
+                    <Select value={row.state} onValueChange={(v) => updateBatchRow(index, "state", v)}>
+                      <SelectTrigger className="h-8">
+                        <SelectValue placeholder="State" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(US_STATES).map(([code]) => (
+                          <SelectItem key={code} value={code}>
+                            {code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      placeholder="SB, HB, etc."
+                      value={row.type}
+                      onChange={(e) => updateBatchRow(index, "type", e.target.value.toUpperCase())}
+                      className="h-8"
+                    />
+                    <Input
+                      placeholder="141"
+                      value={row.number}
+                      onChange={(e) => updateBatchRow(index, "number", e.target.value)}
+                      className="h-8"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => removeBatchRow(index)}
+                      disabled={batchRows.length === 1}
+                      className="h-8"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
             <div className="flex justify-between items-center">
-              <p className="text-xs text-muted-foreground">
-                {batchInput.trim().split("\n").filter(Boolean).length} lines
-              </p>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={addBatchRow}>
+                  <Plus className="h-4 w-4 mr-1" />
+                  Add Row
+                </Button>
+                <p className="text-xs text-muted-foreground self-center">
+                  {batchRows.filter(r => r.state && r.type && r.number).length} valid rows
+                </p>
+              </div>
               <Button 
                 onClick={handleBatchUpload} 
-                disabled={batchProcessing || !batchInput.trim()}
+                disabled={batchProcessing || batchRows.filter(r => r.state && r.type && r.number).length === 0}
               >
                 {batchProcessing ? (
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
