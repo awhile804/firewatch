@@ -6,6 +6,7 @@ import { useBills, Bill } from "@/lib/bills";
 import { parseBillInput, legiscanFindBill, legiscanGetBill, analyzeBill, statusLabel, US_STATES } from "@/lib/legiscan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,7 @@ import {
   ArrowUpDown,
   Link2,
   Plus,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -38,26 +40,30 @@ export function TrackedBills() {
   const [manualBillType, setManualBillType] = useState("");
   const [manualBillNumber, setManualBillNumber] = useState("");
   const [addingManual, setAddingManual] = useState(false);
+  
+  // Batch upload
+  const [batchInput, setBatchInput] = useState("");
+  const [batchProcessing, setBatchProcessing] = useState(false);
 
-  const trackBill = async (state: string, billNumber: string, originalInput: string) => {
+  const trackBill = async (state: string, billNumber: string, originalInput: string, silent = false) => {
     if (!hasLegiscan) {
-      toast.error("LegiScan API key required. Go to Settings to add it.");
-      return;
+      if (!silent) toast.error("LegiScan API key required. Go to Settings to add it.");
+      return { success: false, error: "No API key" };
     }
 
     try {
-      toast.info(`Searching for ${billNumber} in ${US_STATES[state] || state}...`);
+      if (!silent) toast.info(`Searching for ${billNumber} in ${US_STATES[state] || state}...`);
       const result = await legiscanFindBill(keys.legiscan, state, billNumber);
 
       if (!result) {
-        toast.error(`Could not find bill "${billNumber}" in ${US_STATES[state] || state} on LegiScan.`);
-        return;
+        if (!silent) toast.error(`Could not find bill "${billNumber}" in ${US_STATES[state] || state} on LegiScan.`);
+        return { success: false, error: "Bill not found" };
       }
 
       // Check if already tracked
       if (bills.some((b) => b.legiscanBillId === result.bill_id)) {
-        toast.info("This bill is already being tracked.");
-        return;
+        if (!silent) toast.info("This bill is already being tracked.");
+        return { success: false, error: "Already tracked" };
       }
 
       // Get full bill details
@@ -83,9 +89,11 @@ export function TrackedBills() {
       };
 
       addBill(bill);
-      toast.success(`Now tracking ${result.bill_number} (${US_STATES[result.state] || result.state})`);
+      if (!silent) toast.success(`Now tracking ${result.bill_number} (${US_STATES[result.state] || result.state})`);
+      return { success: true, billNumber: result.bill_number, state: result.state };
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to add bill");
+      if (!silent) toast.error(err instanceof Error ? err.message : "Failed to add bill");
+      return { success: false, error: err instanceof Error ? err.message : "Failed to add bill" };
     }
   };
 
@@ -128,6 +136,63 @@ export function TrackedBills() {
     } finally {
       setAddingManual(false);
     }
+  };
+
+  const handleBatchUpload = async () => {
+    if (!batchInput.trim()) {
+      toast.error("Please paste bill references to upload.");
+      return;
+    }
+
+    if (!hasLegiscan) {
+      toast.error("LegiScan API key required. Go to Settings to add it.");
+      return;
+    }
+
+    // Parse input: each line should be "STATE TYPE NUMBER" (e.g., "VA SB 141")
+    const lines = batchInput.trim().split("\n").map(l => l.trim()).filter(Boolean);
+    const parsed: Array<{ state: string; billNumber: string; original: string }> = [];
+
+    for (const line of lines) {
+      const match = line.match(/^([A-Z]{2})\s+(SB|HB|AB|SJR|HJR|SR|HR|SCR|HCR|S|H)\s*(\d+)$/i);
+      if (match) {
+        parsed.push({
+          state: match[1].toUpperCase(),
+          billNumber: `${match[2].toUpperCase()}${match[3]}`,
+          original: line,
+        });
+      }
+    }
+
+    if (parsed.length === 0) {
+      toast.error("No valid bill references found. Format: STATE TYPE NUMBER (e.g., VA SB 141)");
+      return;
+    }
+
+    setBatchProcessing(true);
+    const results = { success: 0, failed: 0, skipped: 0 };
+
+    toast.info(`Processing ${parsed.length} bills...`);
+
+    for (const { state, billNumber, original } of parsed) {
+      const result = await trackBill(state, billNumber, original, true);
+      if (result?.success) {
+        results.success++;
+      } else if (result?.error === "Already tracked") {
+        results.skipped++;
+      } else {
+        results.failed++;
+      }
+      // Small delay to avoid rate limiting
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+
+    setBatchProcessing(false);
+    setBatchInput("");
+
+    toast.success(
+      `Batch complete: ${results.success} added, ${results.skipped} already tracked, ${results.failed} failed`
+    );
   };
 
   const handleRefresh = async (billId: string, legiscanBillId?: number): Promise<boolean> => {
@@ -370,6 +435,45 @@ export function TrackedBills() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Batch Upload */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-2">
+            <Upload className="h-5 w-5" />
+            <CardTitle className="text-base">Batch Upload</CardTitle>
+          </div>
+          <CardDescription>
+            Paste multiple bills (one per line) in format: STATE TYPE NUMBER (e.g., VA SB 141)
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-3">
+            <Textarea
+              placeholder={`VA SB 141\nVT S 23\nFL HB 1503\nFL SB 482\nTN SB 1624\nNY A 10005\nNY S 9005`}
+              value={batchInput}
+              onChange={(e) => setBatchInput(e.target.value)}
+              className="min-h-32 font-mono text-sm"
+            />
+            <div className="flex justify-between items-center">
+              <p className="text-xs text-muted-foreground">
+                {batchInput.trim().split("\n").filter(Boolean).length} lines
+              </p>
+              <Button 
+                onClick={handleBatchUpload} 
+                disabled={batchProcessing || !batchInput.trim()}
+              >
+                {batchProcessing ? (
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                ) : (
+                  <Upload className="h-4 w-4 mr-2" />
+                )}
+                {batchProcessing ? "Processing..." : "Upload All"}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {trackedBills.length === 0 ? (
         <Card>
