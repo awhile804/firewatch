@@ -56,8 +56,10 @@ export function Dashboard() {
       try {
         const fresh = await legiscanGetBill(keys.legiscan, bill.legiscanBillId!);
         const newStatus = statusLabel(fresh.status);
-        const statusChanged = bill.status !== newStatus;
-        const actionChanged = bill.lastAction !== fresh.last_action;
+        const statusChanged = bill.status !== newStatus && newStatus !== "N/A";
+        const newAction = fresh.last_action || "";
+        const oldAction = bill.lastAction || "";
+        const actionChanged = oldAction !== newAction && newAction !== "" && newAction !== "N/A";
 
         if (statusChanged || actionChanged) {
           changesList.push(

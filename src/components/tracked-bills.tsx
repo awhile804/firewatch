@@ -233,9 +233,11 @@ export function TrackedBills() {
       const bill = await legiscanGetBill(keys.legiscan, legiscanBillId);
       const newStatus = statusLabel(bill.status);
 
-      // Detect changes
-      const statusChanged = !!(existing && existing.status !== newStatus);
-      const actionChanged = !!(existing && existing.lastAction !== bill.last_action);
+      // Detect changes — ignore N/A or empty values
+      const statusChanged = !!(existing && existing.status !== newStatus && newStatus !== "N/A");
+      const newAction = bill.last_action || "";
+      const oldAction = existing?.lastAction || "";
+      const actionChanged = !!(existing && oldAction !== newAction && newAction !== "" && newAction !== "N/A");
       const changed = statusChanged || actionChanged;
 
       if (changed && existing) {
