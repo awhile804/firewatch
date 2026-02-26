@@ -165,10 +165,10 @@ function buildEmailHtml(changes: BillChange[]): string {
           ${c.title}
         </td>
         <td style="padding: 12px; border-bottom: 1px solid #e5e5e5;">
-          ${c.statusChanged ? `<span style="color: #dc2626;">${c.oldStatus} → ${c.newStatus}</span>` : c.newStatus}
+          ${c.statusChanged ? `<span style="color: #dc2626;">${c.oldStatus} &rarr; ${c.newStatus}</span>` : c.newStatus}
         </td>
         <td style="padding: 12px; border-bottom: 1px solid #e5e5e5;">
-          ${c.actionChanged ? `<em>${c.newAction}</em>` : "—"}
+          ${c.actionChanged ? `<em>${c.newAction}</em>` : "&mdash;"}
         </td>
       </tr>`
     )
@@ -178,10 +178,10 @@ function buildEmailHtml(changes: BillChange[]): string {
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 700px; margin: 0 auto;">
       <div style="background: #F5F2EC; padding: 24px; border-radius: 8px 8px 0 0;">
         <h1 style="margin: 0; font-size: 20px; color: #1a1a1a;">
-          🔥 FIREWatch Daily Digest
+          FIREWatch Daily Digest
         </h1>
         <p style="margin: 8px 0 0; color: #666; font-size: 14px;">
-          ${changes.length} bill${changes.length > 1 ? "s" : ""} updated — ${new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "America/New_York" })}
+          ${changes.length} bill${changes.length > 1 ? "s" : ""} updated &mdash; ${new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "America/New_York" })}
         </p>
       </div>
       <table style="width: 100%; border-collapse: collapse; background: white;">
