@@ -31,6 +31,8 @@ export function TrackedBills() {
   const { trackedBills, addBill, removeBill, updateBill, bills } = useBills();
   const [refreshing, setRefreshing] = useState<Record<string, boolean>>({});
   const [analyzing, setAnalyzing] = useState<Record<string, boolean>>({});
+  type BillChange = { oldStatus: string; newStatus: string; statusChanged: boolean; oldAction: string; newAction: string; actionChanged: boolean };
+  const [recentChanges, setRecentChanges] = useState<Record<string, BillChange>>({});
   const [sortBy, setSortBy] = useState<SortField>("date");
   const [urlInput, setUrlInput] = useState("");
   const [addingByUrl, setAddingByUrl] = useState(false);
@@ -236,6 +238,25 @@ export function TrackedBills() {
       const actionChanged = !!(existing && existing.lastAction !== bill.last_action);
       const changed = statusChanged || actionChanged;
 
+      if (changed && existing) {
+        setRecentChanges((prev) => ({
+          ...prev,
+          [billId]: {
+            oldStatus: existing.status || "Unknown",
+            newStatus,
+            statusChanged,
+            oldAction: existing.lastAction || "N/A",
+            newAction: bill.last_action || "N/A",
+            actionChanged,
+          },
+        }));
+        setTimeout(() => setRecentChanges((prev) => {
+          const next = { ...prev };
+          delete next[billId];
+          return next;
+        }), 60000);
+      }
+
       updateBill(billId, {
         status: newStatus,
         lastAction: bill.last_action,
@@ -249,7 +270,7 @@ export function TrackedBills() {
 
       if (changed) {
         toast.warning(
-          `UPDATE: ${bill.bill_number} has changed!${statusChanged ? ` Status: ${existing.status} → ${newStatus}.` : ""}${actionChanged ? ` New action: ${bill.last_action}` : ""}`,
+          `UPDATE: ${bill.bill_number} has changed!${statusChanged ? ` Status: ${existing!.status} → ${newStatus}.` : ""}${actionChanged ? ` New action: ${bill.last_action}` : ""}`,
           { duration: 10000 }
         );
       } else {
@@ -557,7 +578,7 @@ export function TrackedBills() {
             const isAnalyzing = analyzing[bill.id];
 
             return (
-              <Card key={bill.id} className="overflow-hidden">
+              <Card key={bill.id} className={`overflow-hidden transition-colors ${recentChanges[bill.id] ? "border-amber-300 bg-amber-50/50" : ""}`}>
                 <CardContent className="pt-4 pb-4">
                   <div className="flex flex-col gap-3">
                     <div className="flex items-start justify-between gap-4">
@@ -592,6 +613,28 @@ export function TrackedBills() {
                           <p className="text-xs text-muted-foreground/60">
                             Last checked: {new Date(bill.lastChecked).toLocaleString()}
                           </p>
+                        )}
+                        {recentChanges[bill.id] && (
+                          <div className="mt-2 p-2 rounded-md bg-amber-100/80 border border-amber-200 text-xs space-y-1">
+                            <p className="font-semibold text-amber-900 text-xs">Updated just now</p>
+                            {recentChanges[bill.id].statusChanged && (
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium text-amber-800">Status:</span>
+                                <span className="line-through text-amber-700/60">{recentChanges[bill.id].oldStatus}</span>
+                                <span className="text-amber-800">→</span>
+                                <span className="font-semibold text-amber-900">{recentChanges[bill.id].newStatus}</span>
+                              </div>
+                            )}
+                            {recentChanges[bill.id].actionChanged && (
+                              <div className="flex items-start gap-2">
+                                <span className="font-medium text-amber-800 shrink-0">Action:</span>
+                                <div className="min-w-0">
+                                  <div className="line-through text-amber-700/60">{recentChanges[bill.id].oldAction}</div>
+                                  <div className="font-semibold text-amber-900">{recentChanges[bill.id].newAction}</div>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
 

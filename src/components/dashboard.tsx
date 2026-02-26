@@ -19,10 +19,20 @@ import {
   Loader2,
 } from "lucide-react";
 
+interface BillChange {
+  oldStatus: string;
+  newStatus: string;
+  statusChanged: boolean;
+  oldAction: string;
+  newAction: string;
+  actionChanged: boolean;
+}
+
 export function Dashboard() {
   const { trackedBills, updateBill } = useBills();
   const { keys, hasLegiscan, hasOpenai } = useApiKeys();
   const [refreshing, setRefreshing] = useState(false);
+  const [recentChanges, setRecentChanges] = useState<Record<string, BillChange>>({});
 
   const handleRefreshAll = async () => {
     if (!hasLegiscan) {
@@ -37,7 +47,9 @@ export function Dashboard() {
     }
 
     setRefreshing(true);
-    const changes: string[] = [];
+    setRecentChanges({});
+    const changesList: string[] = [];
+    const newChanges: Record<string, BillChange> = {};
     let errors = 0;
 
     for (const bill of billsToRefresh) {
@@ -48,9 +60,17 @@ export function Dashboard() {
         const actionChanged = bill.lastAction !== fresh.last_action;
 
         if (statusChanged || actionChanged) {
-          changes.push(
+          changesList.push(
             `${bill.billNumber}: ${statusChanged ? `${bill.status} → ${newStatus}` : fresh.last_action}`
           );
+          newChanges[bill.id] = {
+            oldStatus: bill.status || "Unknown",
+            newStatus,
+            statusChanged,
+            oldAction: bill.lastAction || "N/A",
+            newAction: fresh.last_action || "N/A",
+            actionChanged,
+          };
         }
 
         updateBill(bill.id, {
@@ -71,9 +91,15 @@ export function Dashboard() {
     }
 
     setRefreshing(false);
+    setRecentChanges(newChanges);
 
-    if (changes.length > 0) {
-      toast.warning(`${changes.length} bill(s) updated:\n${changes.join("\n")}`, { duration: 15000 });
+    // Auto-dismiss change banners after 60 seconds
+    if (Object.keys(newChanges).length > 0) {
+      setTimeout(() => setRecentChanges({}), 60000);
+    }
+
+    if (changesList.length > 0) {
+      toast.warning(`${changesList.length} bill(s) updated:\n${changesList.join("\n")}`, { duration: 15000 });
     } else if (errors > 0) {
       toast.error(`Refresh done. ${errors} bill(s) failed.`);
     } else {
@@ -265,18 +291,43 @@ export function Dashboard() {
               .map((bill) => (
                 <div
                   key={bill.id}
-                  className="flex items-center gap-3 text-sm border rounded-lg px-3 py-2"
+                  className={`text-sm border rounded-lg px-3 py-2 transition-colors ${
+                    recentChanges[bill.id] ? "border-amber-300 bg-amber-50" : ""
+                  }`}
                 >
-                  <Badge variant="outline" className="shrink-0">
-                    {bill.state}
-                  </Badge>
-                  <span className="font-medium shrink-0">{bill.billNumber}</span>
-                  <span className="text-muted-foreground truncate flex-1">
-                    {bill.lastAction}
-                  </span>
-                  <span className="text-xs text-muted-foreground shrink-0">
-                    {bill.lastActionDate}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <Badge variant="outline" className="shrink-0">
+                      {bill.state}
+                    </Badge>
+                    <span className="font-medium shrink-0">{bill.billNumber}</span>
+                    <span className="text-muted-foreground truncate flex-1">
+                      {bill.lastAction}
+                    </span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {bill.lastActionDate}
+                    </span>
+                  </div>
+                  {recentChanges[bill.id] && (
+                    <div className="mt-2 pt-2 border-t border-amber-200 text-xs space-y-1">
+                      {recentChanges[bill.id].statusChanged && (
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-amber-800">Status:</span>
+                          <span className="line-through text-muted-foreground">{recentChanges[bill.id].oldStatus}</span>
+                          <span>→</span>
+                          <span className="font-semibold text-amber-900">{recentChanges[bill.id].newStatus}</span>
+                        </div>
+                      )}
+                      {recentChanges[bill.id].actionChanged && (
+                        <div className="flex items-start gap-2">
+                          <span className="font-medium text-amber-800 shrink-0">Action:</span>
+                          <div className="min-w-0">
+                            <div className="line-through text-muted-foreground truncate">{recentChanges[bill.id].oldAction}</div>
+                            <div className="font-semibold text-amber-900">{recentChanges[bill.id].newAction}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
           </div>
