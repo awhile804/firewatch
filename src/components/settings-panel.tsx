@@ -2,13 +2,18 @@
 
 import { useState, useEffect } from "react";
 import { useApiKeys } from "@/lib/api-keys";
+import { useAuth } from "@/lib/auth";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { getDb } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { KeyRound, Eye, EyeOff, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { KeyRound, Eye, EyeOff, CheckCircle2, XCircle, Loader2, Bell } from "lucide-react";
 import { toast } from "sonner";
 
 export function SettingsPanel() {
+  const { user } = useAuth();
   const { keys, setKeys, hasLegiscan, hasOpenai } = useApiKeys();
   const [legiscan, setLegiscan] = useState("");
   const [openai, setOpenai] = useState("");
@@ -17,10 +22,55 @@ export function SettingsPanel() {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // Notification preferences
+  const [notificationEmail, setNotificationEmail] = useState("");
+  const [emailNotifications, setEmailNotifications] = useState(true);
+  const [prefsSaved, setPrefsSaved] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+
   useEffect(() => {
     setLegiscan(keys.legiscan);
     setOpenai(keys.openai);
   }, [keys]);
+
+  // Load notification preferences from Firestore
+  useEffect(() => {
+    if (!user) return;
+    const loadPrefs = async () => {
+      try {
+        const docRef = doc(getDb(), "users", user.uid, "settings", "preferences");
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          setNotificationEmail(data.notificationEmail || user.email || "");
+          setEmailNotifications(data.emailNotifications !== false);
+        } else {
+          // Default to user's auth email
+          setNotificationEmail(user.email || "");
+        }
+      } catch (err) {
+        console.error("Failed to load preferences:", err);
+      }
+    };
+    loadPrefs();
+  }, [user]);
+
+  const handleSavePrefs = async () => {
+    if (!user) return;
+    setPrefsSaving(true);
+    try {
+      const docRef = doc(getDb(), "users", user.uid, "settings", "preferences");
+      await setDoc(docRef, { notificationEmail, emailNotifications }, { merge: true });
+      setPrefsSaved(true);
+      toast.success("Notification preferences saved.");
+      setTimeout(() => setPrefsSaved(false), 2000);
+    } catch (err) {
+      console.error("Failed to save preferences:", err);
+      toast.error("Failed to save preferences.");
+    } finally {
+      setPrefsSaving(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -135,6 +185,62 @@ export function SettingsPanel() {
           Save API Keys
         </Button>
         {saved && (
+          <span className="text-sm text-green-600 flex items-center gap-1">
+            <CheckCircle2 className="h-4 w-4" /> Saved
+          </span>
+        )}
+      </div>
+
+      {/* Notification Preferences */}
+      <div className="grid gap-6 pt-4 border-t">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Bell className="h-5 w-5" />
+              <CardTitle>Email Notifications</CardTitle>
+            </div>
+            <CardDescription>
+              Receive a daily email digest at 8:00 AM EST when any of your tracked bills have status changes.
+              No email is sent if there are no updates.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium">Daily digest emails</p>
+                <p className="text-xs text-muted-foreground">
+                  {emailNotifications ? "You will receive emails when bills are updated" : "Email notifications are off"}
+                </p>
+              </div>
+              <Switch
+                checked={emailNotifications}
+                onCheckedChange={setEmailNotifications}
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Notification email</label>
+              <Input
+                type="email"
+                placeholder="your@email.com"
+                value={notificationEmail}
+                onChange={(e) => setNotificationEmail(e.target.value)}
+                className="mt-1"
+                disabled={!emailNotifications}
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                Defaults to your sign-in email.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button onClick={handleSavePrefs} disabled={prefsSaving}>
+          {prefsSaving && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+          Save Notification Preferences
+        </Button>
+        {prefsSaved && (
           <span className="text-sm text-green-600 flex items-center gap-1">
             <CheckCircle2 className="h-4 w-4" /> Saved
           </span>

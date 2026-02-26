@@ -1,9 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { useBills } from "@/lib/bills";
 import { useApiKeys } from "@/lib/api-keys";
+import { legiscanGetBill, statusLabel } from "@/lib/legiscan";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import {
   FileText,
   AlertTriangle,
@@ -11,11 +15,71 @@ import {
   XCircle,
   TrendingUp,
   MapPin,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
 
 export function Dashboard() {
-  const { trackedBills } = useBills();
-  const { hasLegiscan, hasOpenai } = useApiKeys();
+  const { trackedBills, updateBill } = useBills();
+  const { keys, hasLegiscan, hasOpenai } = useApiKeys();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefreshAll = async () => {
+    if (!hasLegiscan) {
+      toast.error("LegiScan API key required. Go to Settings to add it.");
+      return;
+    }
+
+    const billsToRefresh = trackedBills.filter((b) => b.legiscanBillId);
+    if (billsToRefresh.length === 0) {
+      toast.info("No tracked bills to refresh.");
+      return;
+    }
+
+    setRefreshing(true);
+    const changes: string[] = [];
+    let errors = 0;
+
+    for (const bill of billsToRefresh) {
+      try {
+        const fresh = await legiscanGetBill(keys.legiscan, bill.legiscanBillId!);
+        const newStatus = statusLabel(fresh.status);
+        const statusChanged = bill.status !== newStatus;
+        const actionChanged = bill.lastAction !== fresh.last_action;
+
+        if (statusChanged || actionChanged) {
+          changes.push(
+            `${bill.billNumber}: ${statusChanged ? `${bill.status} → ${newStatus}` : fresh.last_action}`
+          );
+        }
+
+        updateBill(bill.id, {
+          status: newStatus,
+          lastAction: fresh.last_action,
+          lastActionDate: fresh.last_action_date,
+          title: fresh.title,
+          description: fresh.description,
+          sponsors: fresh.sponsors?.map((s) => s.name),
+          subjects: fresh.subjects?.map((s) => s.subject_name),
+          lastChecked: new Date().toISOString(),
+        });
+      } catch {
+        errors++;
+      }
+      // Rate limit
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    setRefreshing(false);
+
+    if (changes.length > 0) {
+      toast.warning(`${changes.length} bill(s) updated:\n${changes.join("\n")}`, { duration: 15000 });
+    } else if (errors > 0) {
+      toast.error(`Refresh done. ${errors} bill(s) failed.`);
+    } else {
+      toast.success(`All ${billsToRefresh.length} bills up to date — no changes.`);
+    }
+  };
 
   const highRelevance = trackedBills.filter(
     (b) => b.relevanceScore !== undefined && b.relevanceScore >= 70
@@ -174,7 +238,22 @@ export function Dashboard() {
       {/* Recent Activity */}
       {recentActivity.length > 0 && (
         <div className="space-y-3">
-          <h3 className="text-lg font-semibold">Recent Activity</h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-semibold">Recent Activity</h3>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRefreshAll}
+              disabled={refreshing || !hasLegiscan}
+            >
+              {refreshing ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+              ) : (
+                <RefreshCw className="h-4 w-4 mr-2" />
+              )}
+              {refreshing ? "Refreshing..." : "Refresh All"}
+            </Button>
+          </div>
           <div className="space-y-2">
             {recentActivity
               .sort(
