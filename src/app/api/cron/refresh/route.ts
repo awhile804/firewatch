@@ -65,7 +65,7 @@ export async function GET(request: Request) {
       // Check notification preferences
       const prefsDoc = await db.doc(`users/${uid}/settings/preferences`).get();
       const prefs = prefsDoc.data() || {};
-      const emailNotifications = prefs.emailNotifications !== false; // default true
+      const emailNotifications = prefs.emailNotifications === true; // default opt-out
       const notificationEmail = prefs.notificationEmail || "";
 
       // Get the user's LegiScan API key

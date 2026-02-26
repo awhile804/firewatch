@@ -24,7 +24,7 @@ export function SettingsPanel() {
 
   // Notification preferences
   const [notificationEmail, setNotificationEmail] = useState("");
-  const [emailNotifications, setEmailNotifications] = useState(true);
+  const [emailNotifications, setEmailNotifications] = useState(false);
   const [prefsSaved, setPrefsSaved] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
 
@@ -43,7 +43,7 @@ export function SettingsPanel() {
         if (snap.exists()) {
           const data = snap.data();
           setNotificationEmail(data.notificationEmail || user.email || "");
-          setEmailNotifications(data.emailNotifications !== false);
+          setEmailNotifications(data.emailNotifications === true);
         } else {
           // Default to user's auth email
           setNotificationEmail(user.email || "");
