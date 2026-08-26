@@ -1,0 +1,91 @@
+{
+  "name": "Bay Area AI Events → Google Calendar",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "days", "triggerAtHour": 7, "triggerAtMinute": 0 }
+          ]
+        }
+      },
+      "id": "trigger-daily",
+      "name": "Every morning at 7am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-380, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Luma calendars to pull. Verified live 26 Aug 2026.\n// Add more: open luma.com/<slug>, view source, grab the first \"api_id\":\"cal-...\"\n// Sanity-check it with:\n//   curl -s 'https://api.lu.ma/ics/get?entity=calendar&id=cal-XXX' | grep X-WR-CALNAME\nreturn [\n  { json: { label: 'Bond AI Bay Area', calendar_api_id: 'cal-JTdFQadEz0AOxyV' } },\n  { json: { label: 'AGI House',        calendar_api_id: 'cal-miA10DVm0JQ6nT0' } },\n  { json: { label: 'AI Tinkerers',     calendar_api_id: 'cal-UCNcNUQEeTHdcnt' } },\n  { json: { label: 'Y Combinator',     calendar_api_id: 'cal-zwOmjavlPOCH4mp' } },\n];"
+      },
+      "id": "sources",
+      "name": "Source calendars",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-160, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.lu.ma/calendar/get-items?calendar_api_id={{ $json.calendar_api_id }}&period=future&pagination_limit=50",
+        "options": {
+          "response": { "response": { "neverError": true } },
+          "timeout": 20000
+        }
+      },
+      "id": "fetch",
+      "name": "Fetch upcoming events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [60, 300],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ── Tune these three blocks and nothing else ──────────────────────────\n\n// 1. Your thesis. Hits here earn points.\nconst INTERESTED = {\n  4: ['hackathon', 'buildathon', 'demo day', 'demo night'],\n  3: ['agent', 'agentic', 'workflow automation', 'llm', 'rag', 'eval',\n      'fine-tun', 'inference', 'mcp', 'orchestration'],\n  2: ['founder', 'ai', 'genai', 'infra', 'developer', 'builder', 'startup'],\n  1: ['product', 'enterprise', 'saas', 'data'],\n};\n\n// 2. Hard nos. Any hit and the event is dropped.\nconst BLOCKED = [\n  'webinar', 'virtual only', 'online only', 'career fair', 'job fair',\n  'speed dating', 'yoga', 'run club', 'book club', 'coworking day',\n];\n\n// 3. Geography. Empty city or a city not on this list gets dropped.\nconst BAY_AREA = [\n  'san francisco', 'oakland', 'berkeley', 'palo alto', 'menlo park',\n  'mountain view', 'sunnyvale', 'santa clara', 'san jose', 'redwood city',\n  'san mateo', 'cupertino', 'hillsborough', 'burlingame', 'emeryville',\n  'south san francisco', 'foster city', 'los altos', 'campbell',\n];\n\nconst MIN_SCORE   = 3;   // raise to 5 for a much quieter calendar\nconst DAYS_AHEAD  = 45;\n\n// ── Machinery below ──────────────────────────────────────────────────\n\n// Persistent dedupe store. Survives across executions.\nconst store = $getWorkflowStaticData('global');\nstore.seen = store.seen || [];\nconst seen = new Set(store.seen);\n\nconst horizon = Date.now() + DAYS_AHEAD * 86400000;\nconst out = [];\n\nfor (const item of $input.all()) {\n  const entries = item.json?.entries;\n  if (!Array.isArray(entries)) continue;\n\n  // Which calendar did this batch come from?\n  let label = 'Luma';\n  try { label = $('Source calendars').all()[item.index]?.json?.label ?? label; } catch (e) {}\n\n  for (const entry of entries) {\n    const ev = entry.event;\n    if (!ev || !ev.api_id || !ev.start_at) continue;\n    if (seen.has(ev.api_id)) continue;\n\n    const start = new Date(ev.start_at);\n    if (isNaN(start) || start.getTime() > horizon) continue;\n\n    const haystack = (ev.name || '').toLowerCase();\n    if (BLOCKED.some(b => haystack.includes(b))) continue;\n\n    // In person and in the Bay, or drop it.\n    const city = (ev.geo_address_info?.city || '').toLowerCase();\n    if (ev.location_type === 'virtual') continue;\n    if (!BAY_AREA.some(c => city.includes(c))) continue;\n\n    let score = 0;\n    const matched = [];\n    for (const [weight, words] of Object.entries(INTERESTED)) {\n      for (const w of words) {\n        if (haystack.includes(w)) { score += Number(weight); matched.push(w); }\n      }\n    }\n\n    // Weeknight or weekend gets a nudge. You are in an office 3-4 days.\n    const hour = start.getUTCHours() - 7; // Pacific, near enough for a bonus\n    const day  = start.getUTCDay();\n    if (hour >= 17 || day === 0 || day === 6) score += 2;\n\n    if (score < MIN_SCORE) continue;\n\n    const end = ev.end_at\n      ? new Date(ev.end_at)\n      : new Date(start.getTime() + 2 * 3600000);\n\n    const venue = [ev.geo_address_info?.address, ev.geo_address_info?.city]\n      .filter(Boolean).join(', ');\n\n    out.push({\n      json: {\n        luma_id:  ev.api_id,\n        title:    `[${score}] ${ev.name}`,\n        start:    start.toISOString(),\n        end:      end.toISOString(),\n        location: venue || 'See Luma listing',\n        url:      `https://luma.com/${ev.url || ''}`,\n        description: [\n          ev.name,\n          '',\n          `Source: ${label}`,\n          `Fit score: ${score}`,\n          matched.length ? `Matched: ${[...new Set(matched)].join(', ')}` : '',\n          '',\n          `RSVP: https://luma.com/${ev.url || ''}`,\n          '',\n          `luma:${ev.api_id}`,\n        ].filter(Boolean).join('\\n'),\n      },\n    });\n\n    seen.add(ev.api_id);\n  }\n}\n\n// Keep the store from growing forever.\nstore.seen = [...seen].slice(-800);\n\n// Highest-scoring first.\nout.sort((a, b) => new Date(a.json.start) - new Date(b.json.start));\nreturn out;"
+      },
+      "id": "filter",
+      "name": "Filter, score, dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [280, 300]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "start": "={{ $json.start }}",
+        "end": "={{ $json.end }}",
+        "additionalFields": {
+          "summary": "={{ $json.title }}",
+          "description": "={{ $json.description }}",
+          "location": "={{ $json.location }}",
+          "showMeAs": "transparent",
+          "guestsCanModify": false
+        },
+        "options": {}
+      },
+      "id": "gcal",
+      "name": "Add to Google Calendar",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [500, 300],
+      "credentials": {},
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every morning at 7am": { "main": [[{ "node": "Source calendars", "type": "main", "index": 0 }]] },
+    "Source calendars":     { "main": [[{ "node": "Fetch upcoming events", "type": "main", "index": 0 }]] },
+    "Fetch upcoming events":{ "main": [[{ "node": "Filter, score, dedupe", "type": "main", "index": 0 }]] },
+    "Filter, score, dedupe":{ "main": [[{ "node": "Add to Google Calendar", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}
