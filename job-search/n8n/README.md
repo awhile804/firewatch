@@ -8,6 +8,17 @@ don't make you look busy, you decide later.
 Verified end to end 27 Aug 2026: 125 events scanned → 35 kept, dedupe clean on
 a repeat run.
 
+## Already done for you
+
+**17 events are already on `morganawhitelaw@gmail.com`** — seeded directly on
+27 Aug 2026, covering the next three weeks at fit score 6 and above. All marked
+**free**, so none of them block your time. Go look; the setup below is only
+about keeping the flow going after those run out.
+
+Those 17 Luma IDs are **preseeded into the dedupe list** in the workflow, so the
+first scheduled run won't add them a second time. Don't clear the static data
+unless you want duplicates.
+
 ## Setup (~5 minutes, one manual step)
 
 1. **Import** `luma-events-to-calendar.json` — n8n → Workflows → Import from File.
