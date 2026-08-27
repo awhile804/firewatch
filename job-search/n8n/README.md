@@ -1,94 +1,118 @@
-# Bay Area AI events → Google Calendar
+# Monday scouting sweep → Google Calendar
 
-Pulls upcoming AI/builder events from Luma every morning, filters them against a
-thesis, and drops the survivors onto your calendar as **free/transparent** blocks —
-they show up, they don't make you look busy, and you decide later whether to go.
+Every Monday at 7am, pulls upcoming AI/builder/founder events from 14 Luma
+calendars, filters them to the Bay Area against a thesis, and drops the
+survivors onto your calendar as **free/transparent** blocks — they appear, they
+don't make you look busy, you decide later.
 
-Verified working 26 Aug 2026.
+Verified end to end 27 Aug 2026: 125 events scanned → 35 kept, dedupe clean on
+a repeat run.
 
-## Setup (about 5 minutes)
+## Setup (~5 minutes, one manual step)
 
-1. **Import** `luma-events-to-calendar.json` — in n8n: Workflows → Import from File.
-2. **Connect Google Calendar.** Click the *Add to Google Calendar* node → Credential →
-   Create New → OAuth2. You'll need a Google Cloud project with the Calendar API
-   enabled; n8n's setup modal walks through it. The node is preset to `primary`.
-3. **Point it at a side calendar instead of primary** (recommended). Make a
-   calendar called "Scouting" in Google Calendar first, then change the node's
-   Calendar field to it. Keeps the noise off your main grid and lets you hide it
-   in one click on a bad week.
-4. **Test before scheduling.** Hit *Execute Workflow* manually. You should get
-   ~25 events on the first run. Check they look right, then activate.
+1. **Import** `luma-events-to-calendar.json` — n8n → Workflows → Import from File.
+2. **Connect Google Calendar.** Click *Add to Google Calendar* → Credential →
+   Create New → OAuth2. Needs a Google Cloud project with the Calendar API on;
+   n8n's modal walks it. This is the one step nobody can do for you.
+3. **Point it at a side calendar.** Make one called "Scouting" in Google
+   Calendar first, then change the node's Calendar field from `primary` to it.
+   Keeps noise off your main grid and lets you hide the whole thing in one click
+   on a bad week.
+4. **Execute manually once** before activating. Expect ~35 events on the first
+   run — it backfills the next 45 days. Every Monday after that adds only what's new.
 
-The first run backfills everything in the next 45 days, so it will feel like a lot.
-Every run after that only adds what's new.
+**Optional weekly digest email.** The last node is a Gmail send, **disabled by
+default** so you don't have to wire a second OAuth. Enable it and connect Gmail
+if you want a Monday summary of the top 5 by fit score. The calendar works fine
+without it.
 
-## What it pulls
+## Sources
 
-| Calendar | Luma ID | Notes |
-|---|---|---|
-| Bond AI — SF & Bay Area | `cal-JTdFQadEz0AOxyV` | The workhorse. Big aggregator, 300+ events, densest source of SF AI events. |
-| AGI House | `cal-miA10DVm0JQ6nT0` | Posts sparsely to Luma — most of their build-a-thons get announced elsewhere. Keep it, it costs nothing. |
-| AI Tinkerers | `cal-UCNcNUQEeTHdcnt` | Also quiet on Luma. Same reasoning. |
-| Y Combinator | `cal-zwOmjavlPOCH4mp` | Demo-day-adjacent and showcase events. |
+All 14 verified live. Global calendars are included deliberately — the Bay Area
+filter discards everything outside the geography.
+
+| Group | Calendars |
+|---|---|
+| **Bay Area AI aggregators** | Bond AI Bay Area, The AI Collective |
+| **Builder houses / hackathons** | AGI House, AI Tinkerers, Llama Lounge |
+| **South Bay** | AAIF Silicon Valley, Big Brain Lectures |
+| **Founder / investor adjacent** | Y Combinator, Air Street, Latent.Space |
+| **Vendor dev events** | Claude Community, OpenRouter, Factory, Vercel |
+
+**Bond AI carries this.** In testing it produced 30 of the 35 kept events. The
+other thirteen contributed five between them — but those five included the
+Sunnyvale and Mountain View events Bond AI missed, which are the ones closest to
+you. They cost nothing to keep.
 
 **Adding a source:** open `luma.com/<slug>`, view source, grab the first
-`"api_id":"cal-..."`. Confirm you got the right one before trusting it:
+`"api_id":"cal-..."`, then confirm you got the right one:
 
 ```bash
 curl -s 'https://api.lu.ma/ics/get?entity=calendar&id=cal-XXXX' | grep X-WR-CALNAME
 ```
 
 That check matters — scraping the first `cal-` off a page sometimes grabs an
-embedded or featured calendar rather than the page's own.
+embedded or featured calendar instead of the page's own. It bit me twice.
 
 ## Tuning
 
-Everything you'll want to change sits in the three blocks at the top of the
-**Filter, score, dedupe** node.
+All of it sits at the top of the **Filter, score, dedupe** node.
 
-- `INTERESTED` — keyword weights. Hackathons and demo nights score 4, agent/LLM
-  terms 3, generic AI/founder terms 2.
-- `BLOCKED` — instant drop. Webinars, career fairs, run clubs.
-- `BAY_AREA` — city allowlist. Virtual events are dropped outright.
-- `MIN_SCORE` — **the main dial.** Currently 3. Raise to 5 for a much quieter
-  calendar; drop to 2 if you want to see more.
+- `INTERESTED` — keyword weights. Hackathons and demo/pitch nights score 4;
+  agent/LLM/founder terms 3; generic AI/VC terms 2.
+- `BLOCKED` — instant drop: webinars, career fairs, run clubs, office hours.
+- `BAY_AREA` — city allowlist, now 29 cities including South Bay. **Load-bearing**:
+  several sources are worldwide calendars. Virtual events are dropped outright.
+- `MIN_SCORE` — **the main dial.** At 3. Raise to 5 for a much quieter calendar.
 - `DAYS_AHEAD` — 45-day horizon.
 
-Events also get **+2 for being an evening or weekend**, since you're in an office
-3–4 days a week.
+Events get **+2 for evening or weekend**, since you're in an office 3–4 days.
 
-The event title is prefixed with its score (`[9] Agent Native Builders Hackathon`)
-so you can triage the week at a glance without opening anything.
+Titles are score-prefixed (`[11] Agent Harness Hackathon`) so you can triage a
+week without opening anything.
 
-## How dedupe works
+## Dedupe
 
-Luma event IDs are kept in n8n's workflow static data, pruned to the last 800.
-Nothing gets added twice. Verified against a live double-run.
+Luma event IDs live in n8n's workflow static data, pruned to the last 1500.
+Nothing is added twice — verified against a live double-run.
 
-Consequence worth knowing: **if you delete an event off your calendar, it won't
-come back** — it's already in the seen list. To force a re-import, clear the
-workflow's static data.
+**Consequence:** delete an event off your calendar and it won't come back. To
+force a re-import, clear the workflow's static data.
 
-## The two-minute alternative
+## What I couldn't wire up, and why
 
-If this ever breaks and you just want events flowing, Luma calendars publish
-native iCal feeds. In Google Calendar: *Other calendars → + → From URL*, paste:
+Worth knowing so you don't assume these are missing by oversight:
+
+- **Meetup** — GraphQL API returns 404 without OAuth, and the legacy per-group
+  iCal endpoint (`/events/ical/`) is dead. Would need an authed partner app.
+- **Eventbrite** — public event *search* was withdrawn from third parties; the
+  endpoint 404s. You can only read events you own.
+- **Cerebral Valley** — the events page is client-rendered with no Luma links in
+  the static HTML. Would need a headless browser step, which is a lot of moving
+  parts for one source. Their hackathons usually cross-post to the Luma
+  calendars already wired up.
+- **Partiful / private dinners** — invite-only by design. This is the part
+  automation can't reach, and it's where the best rooms are. That's what the
+  in-person cadence is for.
+
+## The two-minute fallback
+
+If this ever breaks and you just want events flowing again — Google Calendar →
+*Other calendars → + → From URL*:
 
 ```
 https://api.lu.ma/ics/get?entity=calendar&id=cal-JTdFQadEz0AOxyV
 ```
 
-Zero filtering, everything lands, and Google refreshes subscribed feeds on its own
-lazy schedule (often 12–24h+). But it's one paste and it works. Worth having as
-the fallback.
+No filtering, everything lands, Google refreshes on its own lazy schedule
+(12–24h+). But it's one paste.
 
 ## Known limits
 
-- **AGI House and AI Tinkerers post most events outside Luma.** The Luma
-  calendars are real but quiet. The Bond AI aggregator is doing most of the work.
-- **`api.lu.ma` is an internal API, not a documented public one.** It's been
-  stable and needs no auth, but nobody promised it won't change. If the workflow
-  goes silent, check the HTTP node's response first.
-- **City matching is string-based.** An event with a blank `city` field gets
-  dropped even if it's in SF. That's deliberate — better to miss a few than to
-  import Lagos.
+- **`api.lu.ma` is an internal API, not a documented public one.** Stable, no
+  auth, but nobody promised it won't change. If the sweep goes quiet, check the
+  HTTP node's response first.
+- **AGI House and AI Tinkerers post most events off-Luma.** Their calendars are
+  real but sparse. A thin week isn't necessarily a broken workflow.
+- **City matching is string-based.** An event with a blank `city` gets dropped
+  even if it's in SF. Deliberate — better to miss a few than to import Lagos.
